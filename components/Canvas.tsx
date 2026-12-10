@@ -1,17 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Stage, Layer, Rect, Circle, Text, Line, Image as KonvaImage, Transformer } from "react-konva";
+import { Stage, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Transformer } from "react-konva";
 import Konva from "konva";
 import useImage from "use-image";
 
-type Tool = "select" | "text" | "heading" | "bullet" | "rect" | "circle" | "brush" | "pencil" | "image";
+type Tool = "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "rect" | "circle" | "oval" | "line" | "triangle";
 
 type CanvasObject =
   | { id: string; type: "rect"; x: number; y: number; width: number; height: number; fill: string }
   | { id: string; type: "circle"; x: number; y: number; radius: number; fill: string }
+  | { id: string; type: "oval"; x: number; y: number; radiusX: number; radiusY: number; fill: string }
+  | { id: string; type: "triangle"; x: number; y: number; radius: number; fill: string }
+  | { id: string; type: "line"; points: number[]; stroke: string; strokeWidth: number }
   | { id: string; type: "text"; x: number; y: number; text: string; fontSize: number; fill: string; fontStyle?: string; fontWeight?: string }
-  | { id: string; type: "line"; points: number[]; stroke: string; strokeWidth: number; tension: number }
+  | { id: string; type: "freehand"; points: number[]; stroke: string; strokeWidth: number; tension: number }
   | { id: string; type: "image"; x: number; y: number; width: number; height: number; src: string };
 
 function CanvasImage({ obj, common }: { obj: Extract<CanvasObject, { type: "image" }>; common: any }) {
@@ -25,9 +28,11 @@ export default function Canvas() {
   const transformerRef = useRef<Konva.Transformer>(null);
   const textEditRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const shapesMenuRef = useRef<HTMLDivElement>(null);
 
   const [mounted, setMounted] = useState(false);
   const [size, setSize] = useState({ width: 800, height: 500 });
+  const [showShapes, setShowShapes] = useState(false);
 
   const [tool, setTool] = useState<Tool>("text");
   const [objects, setObjects] = useState<CanvasObject[]>([
@@ -57,6 +62,14 @@ export default function Canvas() {
     if (containerRef.current) ro.observe(containerRef.current);
     window.addEventListener("resize", updateSize);
     return () => { ro.disconnect(); window.removeEventListener("resize", updateSize); };
+  }, []);
+
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (shapesMenuRef.current && !shapesMenuRef.current.contains(e.target as Node)) setShowShapes(false);
+    };
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
   useEffect(() => {
@@ -141,11 +154,14 @@ export default function Canvas() {
     }
     if (tool === "select") { checkDeselect(e); return; }
     const id = crypto.randomUUID();
-    if (tool === "rect") { setObjects((prev) => [...prev, { id, type: "rect", x: pos.x - 40, y: pos.y - 30, width: 90, height: 60, fill: fillColor }]); setTool("select"); }
+    if (tool === "rect") { setObjects((prev) => [...prev, { id, type: "rect", x: pos.x - 45, y: pos.y - 30, width: 90, height: 60, fill: fillColor }]); setTool("select"); }
     else if (tool === "circle") { setObjects((prev) => [...prev, { id, type: "circle", x: pos.x, y: pos.y, radius: 36, fill: fillColor }]); setTool("select"); }
+    else if (tool === "oval") { setObjects((prev) => [...prev, { id, type: "oval", x: pos.x, y: pos.y, radiusX: 50, radiusY: 30, fill: fillColor }]); setTool("select"); }
+    else if (tool === "triangle") { setObjects((prev) => [...prev, { id, type: "triangle", x: pos.x, y: pos.y, radius: 40, fill: fillColor }]); setTool("select"); }
+    else if (tool === "line") { setObjects((prev) => [...prev, { id, type: "line", points: [pos.x - 40, pos.y, pos.x + 40, pos.y], stroke: strokeColor, strokeWidth }]); setTool("select"); }
     else if (tool === "brush" || tool === "pencil") {
       setIsDrawing(true);
-      setObjects((prev) => [...prev, { id, type: "line", points: [pos.x, pos.y], stroke: strokeColor, strokeWidth: tool === "pencil" ? Math.max(1, Math.round(strokeWidth / 2)) : strokeWidth, tension: tool === "pencil" ? 0 : 0.4 }]);
+      setObjects((prev) => [...prev, { id, type: "freehand", points: [pos.x, pos.y], stroke: strokeColor, strokeWidth: tool === "pencil" ? Math.max(1, Math.round(strokeWidth / 2)) : strokeWidth, tension: tool === "pencil" ? 0 : 0.4 }]);
     }
   };
 
@@ -155,7 +171,7 @@ export default function Canvas() {
     if (!pos) return;
     setObjects((prev) => {
       const last = prev[prev.length - 1];
-      if (!last || last.type !== "line") return prev;
+      if (!last || last.type !== "freehand") return prev;
       return [...prev.slice(0, -1), { ...last, points: [...last.points, pos.x, pos.y] }];
     });
   };
@@ -180,16 +196,39 @@ export default function Canvas() {
     tr?.getLayer()?.batchDraw();
   }, []);
 
+  const selectShape = (shape: Tool) => { setTool(shape); setShowShapes(false); setSelectedId(null); transformerRef.current?.nodes([]); };
+
   if (!mounted) return <div className="flex-1 flex items-center justify-center text-zinc-400">Loading note\u2026</div>;
+
+  const shapeTools: { id: Tool; label: string }[] = [
+    { id: "rect", label: "Rectangle" },
+    { id: "circle", label: "Circle" },
+    { id: "oval", label: "Oval" },
+    { id: "triangle", label: "Triangle" },
+    { id: "line", label: "Line" },
+  ];
 
   return (
     <div className="flex flex-col h-full">
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b bg-white dark:bg-zinc-950 text-sm shrink-0">
         <div className="flex flex-wrap gap-1">
-          {([["text", "Text"], ["heading", "Heading"], ["bullet", "Bullet"], ["select", "Select"], ["image", "Image"], ["rect", "Rect"], ["circle", "Circle"], ["brush", "Brush"], ["pencil", "Pencil"]] as [Tool, string][]).map(([t, label]) => (
-            <button key={t} onClick={() => { if (t === "image") { fileInputRef.current?.click(); return; } setTool(t); setSelectedId(null); transformerRef.current?.nodes([]); }} className={`px-3 py-1.5 rounded-md transition ${tool === t ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}>{label}</button>
+          {(["text", "heading", "bullet", "select"] as Tool[]).map((t) => (
+            <button key={t} onClick={() => { setTool(t); setSelectedId(null); transformerRef.current?.nodes([]); setShowShapes(false); }} className={`px-3 py-1.5 rounded-md capitalize transition ${tool === t ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}>{t}</button>
           ))}
+          <div className="relative" ref={shapesMenuRef}>
+            <button onClick={() => setShowShapes((s) => !s)} className={`px-3 py-1.5 rounded-md transition ${["rect","circle","oval","triangle","line"].includes(tool) ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}>Shapes \u25be</button>
+            {showShapes && (
+              <div className="absolute left-0 top-full mt-1 z-30 bg-white dark:bg-zinc-900 border rounded-md shadow-lg py-1 min-w-[140px]">
+                {shapeTools.map((s) => (
+                  <button key={s.id} onClick={() => selectShape(s.id)} className="block w-full text-left px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm">{s.label}</button>
+                ))}
+              </div>
+            )}
+          </div>
+          <button onClick={() => fileInputRef.current?.click()} className="px-3 py-1.5 rounded-md bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700">Image</button>
+          <button onClick={() => { setTool("brush"); setSelectedId(null); transformerRef.current?.nodes([]); }} className={`px-3 py-1.5 rounded-md transition ${tool === "brush" ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}>Brush</button>
+          <button onClick={() => { setTool("pencil"); setSelectedId(null); transformerRef.current?.nodes([]); }} className={`px-3 py-1.5 rounded-md transition ${tool === "pencil" ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}>Pencil</button>
         </div>
         <div className="flex items-center gap-3 ml-2">
           <label className="flex items-center gap-1 text-xs">Color<input type="color" value={strokeColor} onChange={(e) => setStrokeColor(e.target.value)} className="w-7 h-7 rounded cursor-pointer border" /></label>
@@ -208,8 +247,11 @@ export default function Canvas() {
               const common = { id: obj.id, draggable: tool === "select", onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id) };
               if (obj.type === "rect") return <Rect key={obj.id} {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} fill={obj.fill} />;
               if (obj.type === "circle") return <Circle key={obj.id} {...common} x={obj.x} y={obj.y} radius={obj.radius} fill={obj.fill} />;
+              if (obj.type === "oval") return <Ellipse key={obj.id} {...common} x={obj.x} y={obj.y} radiusX={obj.radiusX} radiusY={obj.radiusY} fill={obj.fill} />;
+              if (obj.type === "triangle") return <RegularPolygon key={obj.id} {...common} x={obj.x} y={obj.y} sides={3} radius={obj.radius} fill={obj.fill} />;
+              if (obj.type === "line") return <Line key={obj.id} {...common} points={obj.points} stroke={obj.stroke} strokeWidth={obj.strokeWidth} lineCap="round" />;
+              if (obj.type === "freehand") return <Line key={obj.id} {...common} points={obj.points} stroke={obj.stroke} strokeWidth={obj.strokeWidth} tension={obj.tension} lineCap="round" lineJoin="round" />;
               if (obj.type === "text") return <Text key={obj.id} {...common} x={obj.x} y={obj.y} text={obj.text} fontSize={obj.fontSize} fill={obj.fill} fontStyle={obj.fontStyle} fontWeight={obj.fontWeight} onDblClick={() => startTextEdit(obj.id, obj.text, obj.x, obj.y, obj.fontSize)} onDblTap={() => startTextEdit(obj.id, obj.text, obj.x, obj.y, obj.fontSize)} />;
-              if (obj.type === "line") return <Line key={obj.id} {...common} points={obj.points} stroke={obj.stroke} strokeWidth={obj.strokeWidth} tension={obj.tension} lineCap="round" lineJoin="round" />;
               if (obj.type === "image") return <CanvasImage key={obj.id} obj={obj} common={common} />;
               return null;
             })}
