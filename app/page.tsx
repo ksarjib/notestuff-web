@@ -1,18 +1,87 @@
 "use client";
 
+import { useState } from "react";
 import Canvas from "@/components/Canvas";
+import { Menu, X, LogOut, Download, Trash2, FilePlus } from "lucide-react";
 
 export default function Home() {
-  return (
-    <div className="flex flex-col h-screen bg-zinc-100 dark:bg-zinc-900">
-      <header className="flex items-center justify-between px-4 py-3 border-b bg-white dark:bg-zinc-950 shrink-0">
-        <h1 className="text-xl font-semibold">NoteStuff</h1>
-        <div className="text-sm text-zinc-500">MVP Canvas · Konva</div>
-      </header>
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [user, setUser] = useState("");
 
-      <main className="flex-1 overflow-hidden">
-        <Canvas />
-      </main>
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (username.trim() && password.trim()) {
+      setUser(username.trim());
+      setIsLoggedIn(true);
+    }
+  };
+
+  const handleLogout = () => {
+    setIsLoggedIn(false);
+    setUser("");
+    setUsername("");
+    setPassword("");
+    setMenuOpen(false);
+  };
+
+  if (!isLoggedIn) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 dark:from-zinc-900 dark:to-zinc-950 p-4">
+        <div className="w-full max-w-sm bg-white dark:bg-zinc-900 rounded-2xl shadow-xl border border-zinc-200 dark:border-zinc-800 p-8">
+          <div className="text-center mb-8">
+            <div className="w-12 h-12 mx-auto mb-4 rounded-xl bg-blue-600 flex items-center justify-center text-white text-2xl font-bold">N</div>
+            <h1 className="text-2xl font-semibold">NoteStuff</h1>
+            <p className="text-sm text-zinc-500 mt-1">Sign in to continue</p>
+          </div>
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">Username</label>
+              <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Enter username" required />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Password</label>
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Enter password" required />
+            </div>
+            <button type="submit" className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium transition">Sign in</button>
+          </form>
+          <p className="text-xs text-center text-zinc-400 mt-6">Any username and password works for now</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-screen bg-zinc-50 dark:bg-zinc-950">
+      <header className="flex items-center justify-between px-4 py-3 border-b bg-white dark:bg-zinc-900 shrink-0">
+        <div className="flex items-center gap-3">
+          <button onClick={() => setMenuOpen(true)} className="p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800"><Menu size={20} /></button>
+          <h1 className="text-lg font-semibold">NoteStuff</h1>
+        </div>
+        <div className="text-sm text-zinc-500">Hi, {user}</div>
+      </header>
+      {menuOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          <div className="absolute inset-0 bg-black/40" onClick={() => setMenuOpen(false)} />
+          <div className="relative w-72 max-w-[80vw] h-full bg-white dark:bg-zinc-900 shadow-xl flex flex-col">
+            <div className="flex items-center justify-between p-4 border-b">
+              <span className="font-semibold">Menu</span>
+              <button onClick={() => setMenuOpen(false)} className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800"><X size={18} /></button>
+            </div>
+            <div className="flex-1 p-3 space-y-1">
+              <button className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left"><FilePlus size={18} /> New Note</button>
+              <button className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left"><Download size={18} /> Snapshot</button>
+              <button className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left"><Trash2 size={18} /> Clear Canvas</button>
+            </div>
+            <div className="p-3 border-t">
+              <button onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 text-left"><LogOut size={18} /> Log out</button>
+            </div>
+          </div>
+        </div>
+      )}
+      <main className="flex-1 overflow-hidden"><Canvas /></main>
     </div>
   );
 }
