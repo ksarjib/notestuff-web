@@ -1,22 +1,59 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Canvas from "@/components/Canvas";
 import { Menu, X, LogOut, Download, Trash2, FilePlus } from "lucide-react";
 
+type User = { username: string; password: string };
+
 export default function Home() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [isRegistering, setIsRegistering] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [user, setUser] = useState("");
+  const [users, setUsers] = useState<User[]>([]);
+
+  useEffect(() => {
+    const stored = localStorage.getItem("notestuff-users");
+    if (stored) {
+      try { setUsers(JSON.parse(stored)); } catch {}
+    }
+  }, []);
+
+  const saveUsers = (newUsers: User[]) => {
+    setUsers(newUsers);
+    localStorage.setItem("notestuff-users", JSON.stringify(newUsers));
+  };
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (username.trim() && password.trim()) {
-      setUser(username.trim());
+    setError("");
+    const found = users.find((u) => u.username === username.trim() && u.password === password);
+    if (found) {
+      setUser(found.username);
       setIsLoggedIn(true);
+    } else {
+      setError("Invalid username or password");
     }
+  };
+
+  const handleRegister = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    const name = username.trim();
+    if (!name || !password) { setError("Username and password are required"); return; }
+    if (password !== confirmPassword) { setError("Passwords do not match"); return; }
+    if (users.some((u) => u.username === name)) { setError("Username already taken"); return; }
+    const newUsers = [...users, { username: name, password }];
+    saveUsers(newUsers);
+    setUser(name);
+    setIsLoggedIn(true);
+    setIsRegistering(false);
+    setConfirmPassword("");
   };
 
   const handleLogout = () => {
@@ -24,6 +61,8 @@ export default function Home() {
     setUser("");
     setUsername("");
     setPassword("");
+    setConfirmPassword("");
+    setError("");
     setMenuOpen(false);
   };
 
@@ -34,9 +73,10 @@ export default function Home() {
           <div className="text-center mb-8">
             <div className="w-12 h-12 mx-auto mb-4 rounded-xl bg-blue-600 flex items-center justify-center text-white text-2xl font-bold">N</div>
             <h1 className="text-2xl font-semibold">NoteStuff</h1>
-            <p className="text-sm text-zinc-500 mt-1">Sign in to continue</p>
+            <p className="text-sm text-zinc-500 mt-1">{isRegistering ? "Create an account" : "Sign in to continue"}</p>
           </div>
-          <form onSubmit={handleLogin} className="space-y-4">
+          {error && <div className="mb-4 text-sm text-red-600 bg-red-50 dark:bg-red-950/30 px-3 py-2 rounded-lg">{error}</div>}
+          <form onSubmit={isRegistering ? handleRegister : handleLogin} className="space-y-4">
             <div>
               <label className="block text-sm font-medium mb-1">Username</label>
               <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Enter username" required />
@@ -45,9 +85,18 @@ export default function Home() {
               <label className="block text-sm font-medium mb-1">Password</label>
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Enter password" required />
             </div>
-            <button type="submit" className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium transition">Sign in</button>
+            {isRegistering && (
+              <div>
+                <label className="block text-sm font-medium mb-1">Confirm Password</label>
+                <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Confirm password" required />
+              </div>
+            )}
+            <button type="submit" className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium transition">{isRegistering ? "Create account" : "Sign in"}</button>
           </form>
-          <p className="text-xs text-center text-zinc-400 mt-6">Any username and password works for now</p>
+          <button type="button" onClick={() => { setIsRegistering(!isRegistering); setError(""); setConfirmPassword(""); }} className="w-full mt-4 text-sm text-blue-600 hover:underline">
+            {isRegistering ? "Already have an account? Sign in" : "Need an account? Register"}
+          </button>
+          <p className="text-xs text-center text-zinc-400 mt-6">Accounts are stored locally in your browser for now</p>
         </div>
       </div>
     );
