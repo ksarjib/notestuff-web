@@ -59,7 +59,13 @@ export default function Home() {
     }
     setLoading(true);
     const email = username.includes("@") ? username : `${username}@notestuff.app`;
-    const { error: signUpError } = await supabase.auth.signUp({ email, password });
+    const { error: signUpError } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        emailRedirectTo: "https://notestuff-ksarjibs-projects.vercel.app",
+      },
+    });
     setLoading(false);
     if (signUpError) {
       setError(signUpError.message);
