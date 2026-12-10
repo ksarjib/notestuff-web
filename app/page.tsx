@@ -3,8 +3,7 @@
 import { useState, useEffect } from "react";
 import Canvas from "@/components/Canvas";
 import { Menu, X, LogOut, Download, Trash2, FilePlus } from "lucide-react";
-
-type User = { username: string; password: string };
+import { supabase } from "@/lib/supabase";
 
 export default function Home() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -13,58 +12,79 @@ export default function Home() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [user, setUser] = useState("");
-  const [users, setUsers] = useState<User[]>([]);
 
   useEffect(() => {
-    const stored = localStorage.getItem("notestuff-users");
-    if (stored) {
-      try { setUsers(JSON.parse(stored)); } catch {}
-    }
+    const checkSession = async () => {
+      const { data } = await supabase.auth.getSession();
+      if (data.session?.user) {
+        setUser(data.session.user.email?.split("@")[0] || data.session.user.email || "");
+        setIsLoggedIn(true);
+      }
+      setLoading(false);
+    };
+    checkSession();
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        setUser(session.user.email?.split("@")[0] || session.user.email || "");
+        setIsLoggedIn(true);
+      } else {
+        setIsLoggedIn(false);
+        setUser("");
+      }
+    });
+
+    return () => listener.subscription.unsubscribe();
   }, []);
 
-  const saveUsers = (newUsers: User[]) => {
-    setUsers(newUsers);
-    localStorage.setItem("notestuff-users", JSON.stringify(newUsers));
-  };
-
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    const found = users.find((u) => u.username === username.trim() && u.password === password);
-    if (found) {
-      setUser(found.username);
-      setIsLoggedIn(true);
+    setLoading(true);
+    const email = username.includes("@") ? username : `${username}@notestuff.app`;
+    const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+    setLoading(false);
+    if (signInError) setError(signInError.message);
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    if (password !== confirmPassword) {
+      setError("Passwords do not match");
+      return;
+    }
+    setLoading(true);
+    const email = username.includes("@") ? username : `${username}@notestuff.app`;
+    const { error: signUpError } = await supabase.auth.signUp({ email, password });
+    setLoading(false);
+    if (signUpError) {
+      setError(signUpError.message);
     } else {
-      setError("Invalid username or password");
+      setIsRegistering(false);
+      const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+      if (signInError) setError("Account created. Please sign in.");
     }
   };
 
-  const handleRegister = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    const name = username.trim();
-    if (!name || !password) { setError("Username and password are required"); return; }
-    if (password !== confirmPassword) { setError("Passwords do not match"); return; }
-    if (users.some((u) => u.username === name)) { setError("Username already taken"); return; }
-    const newUsers = [...users, { username: name, password }];
-    saveUsers(newUsers);
-    setUser(name);
-    setIsLoggedIn(true);
-    setIsRegistering(false);
-    setConfirmPassword("");
-  };
-
-  const handleLogout = () => {
-    setIsLoggedIn(false);
-    setUser("");
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setMenuOpen(false);
     setUsername("");
     setPassword("");
     setConfirmPassword("");
-    setError("");
-    setMenuOpen(false);
   };
+
+  if (loading && !isLoggedIn) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-zinc-50">
+        <div className="text-zinc-500">Loading\u2026</div>
+      </div>
+    );
+  }
 
   if (!isLoggedIn) {
     return (
@@ -78,8 +98,8 @@ export default function Home() {
           {error && <div className="mb-4 text-sm text-red-600 bg-red-50 dark:bg-red-950/30 px-3 py-2 rounded-lg">{error}</div>}
           <form onSubmit={isRegistering ? handleRegister : handleLogin} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium mb-1">Username</label>
-              <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Enter username" required />
+              <label className="block text-sm font-medium mb-1">Username or Email</label>
+              <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="username or email" required />
             </div>
             <div>
               <label className="block text-sm font-medium mb-1">Password</label>
@@ -91,12 +111,14 @@ export default function Home() {
                 <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Confirm password" required />
               </div>
             )}
-            <button type="submit" className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium transition">{isRegistering ? "Create account" : "Sign in"}</button>
+            <button type="submit" disabled={loading} className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-medium transition">
+              {loading ? "Please wait\u2026" : isRegistering ? "Create account" : "Sign in"}
+            </button>
           </form>
           <button type="button" onClick={() => { setIsRegistering(!isRegistering); setError(""); setConfirmPassword(""); }} className="w-full mt-4 text-sm text-blue-600 hover:underline">
             {isRegistering ? "Already have an account? Sign in" : "Need an account? Register"}
           </button>
-          <p className="text-xs text-center text-zinc-400 mt-6">Accounts are stored locally in your browser for now</p>
+          <p className="text-xs text-center text-zinc-400 mt-6">Powered by Supabase</p>
         </div>
       </div>
     );
