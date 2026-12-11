@@ -545,6 +545,8 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
       return;
     }
     const link = getShareLink();
+    setInviteStatus("Sending invite…");
+
     if (userId) {
       try {
         await supabase.from("note_invites").insert({
@@ -555,28 +557,29 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
         });
       } catch {}
     }
+
+    // Send email automatically via Edge Function
+    const { data, error } = await supabase.functions.invoke("send-invite", {
+      body: { email, link, noteTitle: title || "a note", invitedBy: userId?.slice(0, 8) || "Someone" },
+    });
+
     if (!collaborators.includes(email)) setCollaborators((prev) => [...prev, email]);
     setInviteEmail("");
     setChatOpen(true);
 
-    const subject = encodeURIComponent("You've been invited to collaborate on a NoteStuff note");
-    const body = encodeURIComponent(
-      `Hi,\n\nYou've been invited to collaborate on a note in NoteStuff.\n\nOpen this link to join:\n${link}\n\nYou'll need to sign in (or create a free account) to view and edit the canvas.\n\n— NoteStuff`
-    );
-    const mailto = `mailto:${email}?subject=${subject}&body=${body}`;
-    // Use an anchor click — more reliable on mobile than window.open
-    const a = document.createElement("a");
-    a.href = mailto;
-    a.target = "_blank";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-
-    setMessages((prev) => [
-      ...prev,
-      { id: crypto.randomUUID(), from: "System", text: `Invite prepared for ${email}. Link: ${link}`, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
-    ]);
-    setInviteStatus(`Email opened for ${email}. Or copy the link above and send it yourself.`);
+    if (error || data?.error) {
+      setInviteStatus(`Saved invite, but email failed: ${error?.message || data?.error || "unknown"}. Copy the link and send it manually.`);
+      setMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), from: "System", text: `Invite saved for ${email} (email send failed). Link: ${link}`, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
+      ]);
+    } else {
+      setInviteStatus(`Invite emailed to ${email}.`);
+      setMessages((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), from: "System", text: `Invite emailed to ${email}.`, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
+      ]);
+    }
   };
 
   const sendChat = () => {
@@ -1408,7 +1411,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
                 </button>
               </div>
               {inviteStatus && <p className="text-xs text-emerald-600 mt-2">{inviteStatus}</p>}
-              <p className="text-xs text-zinc-400 mt-2">Opens your email app with the invite and link ready to send.</p>
+              <p className="text-xs text-zinc-400 mt-2">Sends the invite email automatically.</p>
             </div>
 
             <button onClick={() => { setShowInvite(false); setInviteStatus(""); }} className="w-full mt-4 py-2 text-sm text-zinc-500 hover:underline">
