@@ -50,10 +50,10 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   const [size, setSize] = useState({ width: 800, height: 500 });
   const [showShapes, setShowShapes] = useState(false);
 
-  const [tool, setTool] = useState<Tool>("text");
+  const [tool, setTool] = useState<Tool>("select");
   const [objects, setObjects] = useState<CanvasObject[]>([
     { id: "demo-heading", type: "text", x: 40, y: 30, text: "My Note Title", fontSize: 36, fill: "#111827", fontWeight: "bold" },
-    { id: "demo-body", type: "text", x: 40, y: 90, text: "Click empty space to type…", fontSize: 18, fill: "#374151" },
+    { id: "demo-body", type: "text", x: 40, y: 90, text: "Double-click text to edit", fontSize: 18, fill: "#374151" },
   ]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [strokeColor, setStrokeColor] = useState("#111827");
@@ -129,7 +129,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   }, [selectedId, editingTextId, editingCell]);
 
   const startTextEdit = (id: string, text: string, x: number, y: number, fontSize = 18) => {
-    const placeholders = ["My Note Title", "Click empty space to type…", "Click empty space to type...", "Heading", "• ", ""];
+    const placeholders = ["My Note Title", "Double-click text to edit", "Heading", "• ", ""];
     const value = placeholders.includes(text) ? "" : text;
     setEditingTextId(id);
     setEditingValue(value);
@@ -171,7 +171,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     else { text = ""; fontSize = 18; }
     const newObj: CanvasObject = { id, type: "text", x: pos.x, y: pos.y - fontSize / 2, text, fontSize, fill: strokeColor, fontWeight };
     setObjects((prev) => [...prev, newObj]);
-    setTool("text");
+    setTool("select");
     setTimeout(() => startTextEdit(id, text, newObj.x, newObj.y, fontSize), 30);
   };
 
@@ -255,10 +255,6 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     const pos = getPointer();
     if (!pos) return;
 
-    if (tool === "text" || tool === "heading" || tool === "bullet") {
-      if (e.target === e.target.getStage()) createTextAt(pos, tool === "text" ? "text" : tool);
-      return;
-    }
     if (tool === "table") {
       if (e.target === e.target.getStage()) {
         createTableAt(pos, tableRows, tableCols);
@@ -525,7 +521,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     const onNew = () => {
       setObjects([
         { id: "demo-heading", type: "text", x: 40, y: 30, text: "My Note Title", fontSize: 36, fill: "#111827", fontWeight: "bold" },
-        { id: "demo-body", type: "text", x: 40, y: 90, text: "Click empty space to type…", fontSize: 18, fill: "#374151" },
+        { id: "demo-body", type: "text", x: 40, y: 90, text: "Double-click text to edit", fontSize: 18, fill: "#374151" },
       ]);
       setSelectedId(null);
       transformerRef.current?.nodes([]);
@@ -751,6 +747,10 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
                 if (id === "table") {
                   setShowTableDropdown((s) => !s);
                   setTool("table");
+                } else if (id === "text" || id === "heading" || id === "bullet") {
+                  const pos = { x: Math.max(40, size.width / 2 - 80), y: Math.max(60, size.height / 4) };
+                  createTextAt(pos, id);
+                  setShowTableDropdown(false);
                 } else {
                   setTool(id);
                   setShowTableDropdown(false);
