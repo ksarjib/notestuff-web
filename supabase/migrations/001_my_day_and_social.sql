@@ -41,3 +41,8 @@ create policy "own social update" on public.social_posts for update using (auth.
 create policy "own social delete" on public.social_posts for delete using (auth.uid() = user_id);
 
 create index if not exists social_posts_created_at_idx on public.social_posts (created_at desc);
+
+-- Record this migration
+insert into public.schema_migrations (version, name)
+values ('001', 'my_day_and_social')
+on conflict (version) do nothing;
