@@ -32,7 +32,7 @@ export default function Home() {
   const [dayNote, setDayNote] = useState("Built the NoteStuff canvas architecture today. Feeling in the zone! ✨");
   const [shareToSocial, setShareToSocial] = useState(false);
   const [showShareConfirm, setShowShareConfirm] = useState(false);
-  const [postcardTemplate, setPostcardTemplate] = useState<"stamp" | "cool" | "rock" | "love" | "sad" | "dark" | "vintage" | "minimal">("stamp");
+  const [postcardTemplate, setPostcardTemplate] = useState<"cool" | "love" | "dark">("cool");
   const [dayImage, setDayImage] = useState<string | null>(null);
   const [myDayId, setMyDayId] = useState<string | null>(null);
   const [socialPosts, setSocialPosts] = useState<any[]>([]);
@@ -109,6 +109,13 @@ export default function Home() {
   }, [isLoggedIn, userId]);
 
   useEffect(() => {
+    if (space === "myday" && userId) {
+      loadMyDay();
+      loadMyDayHistory();
+    }
+  }, [space, userId]);
+
+  useEffect(() => {
     const onShareCanvas = async (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (!userId || !detail?.image) return;
@@ -168,7 +175,8 @@ export default function Home() {
 
   const loadMyDayHistory = async () => {
     if (!userId) return;
-    const { data } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).order("date", { ascending: false }).limit(30);
+    const { data, error } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).order("date", { ascending: false }).limit(60);
+    if (error) console.error("loadMyDayHistory", error);
     setMyDayHistory(data || []);
   };
 
@@ -180,7 +188,7 @@ export default function Home() {
       setMood(data.mood || "creative");
       setDayNote(data.note || "");
       setDayImage(data.image_url || null);
-      setPostcardTemplate(data.template || "stamp");
+      setPostcardTemplate(data.template === "love" || data.template === "dark" ? data.template : "cool");
       setShareToSocial(!!data.shared_to_social);
     }
   };
@@ -466,11 +474,25 @@ export default function Home() {
               </button>
             )}
             <div className="min-w-0">
-              <h1 className="font-semibold truncate">
-                {space === "notes" ? (view === "notes" ? "My Notes" : saveTitle) : space === "myday" ? "My Day" : "Social"}
-              </h1>
+              {space === "notes" && view === "canvas" ? (
+                <input
+                  value={saveTitle}
+                  onChange={(e) => setSaveTitle(e.target.value)}
+                  onBlur={() => {
+                    if (currentNoteId && userId) {
+                      supabase.from("notes").update({ title: saveTitle.trim() || "Untitled Note" }).eq("id", currentNoteId);
+                    }
+                  }}
+                  className="font-semibold bg-transparent border-b border-transparent hover:border-zinc-300 focus:border-indigo-500 focus:outline-none w-48 sm:w-64 truncate"
+                  aria-label="Note name"
+                />
+              ) : (
+                <h1 className="font-semibold truncate">
+                  {space === "notes" ? "My Notes" : space === "myday" ? "My Day" : "Social"}
+                </h1>
+              )}
               {space === "notes" && view === "canvas" && (
-                <p className="text-xs text-zinc-500">Notes / Canvas</p>
+                <p className="text-xs text-zinc-500">Click the name to rename</p>
               )}
             </div>
           </div>
@@ -593,22 +615,11 @@ export default function Home() {
 
           {space === "myday" && (
             <div className="h-full overflow-auto bg-zinc-100 dark:bg-zinc-950 flex justify-center p-4 md:p-8">
-              <div className="w-full max-w-[390px]">
-                {/* Phone-like frame */}
-                <div className="bg-white dark:bg-zinc-900 rounded-[2.5rem] shadow-2xl border-8 border-zinc-900 overflow-hidden">
-                  {/* Status bar */}
-                  <div className="flex items-center justify-between px-6 py-2 text-xs bg-white dark:bg-zinc-900">
-                    <span>9:41</span>
-                    <div className="flex gap-1">
-                      <span>📶</span><span>🔋</span>
-                    </div>
-                  </div>
-
-                  {/* Header */}
-                  <div className="px-5 pt-2 pb-3 border-b">
-                    <p className="text-[11px] text-zinc-500">My Day{displayDate ? ` · ${displayDate}` : ""}</p>
-                    <h2 className="text-xl font-bold tracking-tight">Fancy Daily Postcard</h2>
-                  </div>
+              <div className="w-full max-w-lg">
+                <div className="mb-3">
+                  <p className="text-xs text-zinc-500">My Day{displayDate ? ` · ${displayDate}` : ""}</p>
+                  <h2 className="text-xl font-bold tracking-tight">Daily Postcard</h2>
+                </div>
 
                   {/* Mood */}
                   <div className="px-5 py-3">
@@ -796,14 +807,9 @@ export default function Home() {
                     <p className="text-[11px] text-zinc-500 mb-2">Postcard templates</p>
                     <div className="flex gap-2">
                       {([
-                        { id: "stamp", name: "Stamp", color: "bg-amber-200", border: "border-amber-400" },
                         { id: "cool", name: "Cool", color: "bg-blue-200", border: "border-blue-400" },
-                        { id: "rock", name: "Rock", color: "bg-zinc-800", border: "border-zinc-600" },
                         { id: "love", name: "Love", color: "bg-pink-200", border: "border-pink-400" },
-                        { id: "sad", name: "Sad", color: "bg-indigo-200", border: "border-indigo-400" },
                         { id: "dark", name: "Dark", color: "bg-zinc-900", border: "border-zinc-700" },
-                        { id: "vintage", name: "Vintage", color: "bg-amber-100", border: "border-amber-300" },
-                        { id: "minimal", name: "Minimal", color: "bg-zinc-100", border: "border-zinc-300" },
                       ] as const).map((t) => (
                         <button
                           key={t.id}
@@ -816,7 +822,6 @@ export default function Home() {
                       ))}
                     </div>
                   </div>
-                </div>
                 {/* AI Stories */}
                 <div className="mt-6 p-4 rounded-2xl bg-white dark:bg-zinc-900 border">
                   <h3 className="text-sm font-semibold mb-2">Stories</h3>
@@ -830,8 +835,8 @@ export default function Home() {
 
                 {/* Past days */}
                 <div className="mt-6">
-                  <h3 className="text-sm font-semibold mb-2">Past days</h3>
-                  {myDayHistory.length === 0 && <p className="text-xs text-zinc-400">No past posts yet.</p>}
+                  <h3 className="text-sm font-semibold mb-2">Past days {myDayHistory.length > 0 ? `(${myDayHistory.length})` : ""}</h3>
+                  {myDayHistory.length === 0 && <p className="text-xs text-zinc-400">No past posts yet. Your saved postcards appear here.</p>}
                   <div className="space-y-2">
                     {myDayHistory.map((h) => (
                       <button
