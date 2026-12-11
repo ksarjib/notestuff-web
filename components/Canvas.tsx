@@ -611,6 +611,47 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     return () => { cancelled = true; };
   }, [currentNoteId]);
 
+  // Realtime: reload canvas when someone else saves this note
+  useEffect(() => {
+    if (!currentNoteId) return;
+    const channel = supabase
+      .channel(`note:${currentNoteId}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "notes", filter: `id=eq.${currentNoteId}` },
+        (payload) => {
+          const data = payload.new as { canvas_data?: any };
+          if (data?.canvas_data) {
+            const loaded = deserializeCanvas(data.canvas_data);
+            if (loaded.length > 0) setObjects(loaded);
+          }
+        }
+      )
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [currentNoteId]);
+
+  // Presence: track who is viewing
+  const [viewers, setViewers] = useState<string[]>([]);
+  useEffect(() => {
+    if (!currentNoteId || !userId) return;
+    const channel = supabase.channel(`presence:${currentNoteId}`, {
+      config: { presence: { key: userId } },
+    });
+    channel
+      .on("presence", { event: "sync" }, () => {
+        const state = channel.presenceState();
+        const names = Object.values(state).flat().map((p: any) => p.name || "Someone");
+        setViewers(names);
+      })
+      .subscribe(async (status) => {
+        if (status === "SUBSCRIBED") {
+          await channel.track({ name: userId.slice(0, 6), online_at: new Date().toISOString() });
+        }
+      });
+    return () => { supabase.removeChannel(channel); };
+  }, [currentNoteId, userId]);
+
   useEffect(() => {
     const onLoad = async (e: Event) => {
       const id = (e as CustomEvent).detail;
@@ -1004,6 +1045,12 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
       </div>
 
       <div ref={containerRef} className="flex-1 relative overflow-hidden bg-white p-1" style={{ minHeight: "55vh" }}>
+        {viewers.length > 1 && (
+          <div className="absolute top-2 right-2 z-10 flex items-center gap-1 bg-white/90 dark:bg-zinc-900/90 border rounded-full px-2 py-1 text-xs shadow">
+            <span className="w-2 h-2 rounded-full bg-green-500" />
+            {viewers.length} viewing
+          </div>
+        )}
         <Stage
           ref={stageRef}
           width={size.width}

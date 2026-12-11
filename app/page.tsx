@@ -46,6 +46,8 @@ export default function Home() {
   const [noteTagFilter, setNoteTagFilter] = useState("");
   const [newTag, setNewTag] = useState("");
   const [weather, setWeather] = useState<string>("");
+  const [story, setStory] = useState("");
+  const [storyLoading, setStoryLoading] = useState(false);
 
   useEffect(() => {
     const checkSession = async () => {
@@ -249,6 +251,28 @@ export default function Home() {
   const saveCurrentAsDraft = async () => {
     if (!userId) return;
     window.dispatchEvent(new CustomEvent("save-draft", { detail: { title: saveTitle.trim() || "Draft" } }));
+  };
+
+  const generateStory = async (period: "week" | "month") => {
+    if (!userId) return;
+    setStoryLoading(true);
+    const since = new Date();
+    since.setDate(since.getDate() - (period === "week" ? 7 : 30));
+    const sinceStr = since.toISOString().slice(0, 10);
+    const { data } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).gte("date", sinceStr).order("date");
+    const posts = data || [];
+    if (posts.length === 0) {
+      setStory("No My Day posts in this period yet.");
+      setStoryLoading(false);
+      return;
+    }
+    const moods = posts.map((p: any) => p.mood).filter(Boolean);
+    const notes = posts.map((p: any) => p.note).filter(Boolean);
+    const moodSummary = moods.length ? `You mostly felt ${[...new Set(moods)].join(", ")}.` : "";
+    const highlights = notes.slice(0, 5).map((n: string) => `“${n.slice(0, 80)}${n.length > 80 ? "…" : ""}”`).join(" ");
+    const text = `Over the last ${period === "week" ? "week" : "month"} you wrote ${posts.length} postcard${posts.length > 1 ? "s" : ""}. ${moodSummary} Highlights: ${highlights || "quiet days."}`;
+    setStory(text);
+    setStoryLoading(false);
   };
 
   const addTagToNote = async (noteId: string, tag: string) => {
@@ -773,6 +797,17 @@ export default function Home() {
                     </div>
                   </div>
                 </div>
+                {/* AI Stories */}
+                <div className="mt-6 p-4 rounded-2xl bg-white dark:bg-zinc-900 border">
+                  <h3 className="text-sm font-semibold mb-2">Stories</h3>
+                  <div className="flex gap-2 mb-3">
+                    <button onClick={() => generateStory("week")} disabled={storyLoading} className="px-3 py-1.5 text-xs rounded-lg bg-indigo-600 text-white disabled:opacity-60">Weekly</button>
+                    <button onClick={() => generateStory("month")} disabled={storyLoading} className="px-3 py-1.5 text-xs rounded-lg border disabled:opacity-60">Monthly</button>
+                  </div>
+                  {storyLoading && <p className="text-xs text-zinc-400">Generating…</p>}
+                  {story && !storyLoading && <p className="text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">{story}</p>}
+                </div>
+
                 {/* Past days */}
                 <div className="mt-6">
                   <h3 className="text-sm font-semibold mb-2">Past days</h3>
