@@ -59,6 +59,8 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   const [strokeColor, setStrokeColor] = useState("#111827");
   const [fillColor, setFillColor] = useState("#3b82f6");
   const [strokeWidth, setStrokeWidth] = useState(3);
+  const [showInvite, setShowInvite] = useState(false);
+  const [chatInput, setChatInput] = useState("");
   const [isDrawing, setIsDrawing] = useState(false);
   const [resizing, setResizing] = useState<{ tableId: string; type: "col" | "row"; index: number; start: number; startSize: number } | null>(null);
 
@@ -359,21 +361,19 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   };
 
   const serializeCanvas = (objs: CanvasObject[]): CanvasObject[] => {
-    // Strip anything non-JSON and keep only known fields
     return objs.map((o) => {
-      const base = { id: o.id, type: o.type };
       switch (o.type) {
-        case "rect": return { ...base, x: o.x, y: o.y, width: o.width, height: o.height, fill: o.fill };
-        case "circle": return { ...base, x: o.x, y: o.y, radius: o.radius, fill: o.fill };
-        case "oval": return { ...base, x: o.x, y: o.y, radiusX: o.radiusX, radiusY: o.radiusY, fill: o.fill };
-        case "triangle": return { ...base, x: o.x, y: o.y, radius: o.radius, fill: o.fill };
-        case "line": return { ...base, points: o.points, stroke: o.stroke, strokeWidth: o.strokeWidth };
-        case "freehand": return { ...base, points: o.points, stroke: o.stroke, strokeWidth: o.strokeWidth, tension: o.tension };
-        case "text": return { ...base, x: o.x, y: o.y, text: o.text, fontSize: o.fontSize, fill: o.fill, fontStyle: o.fontStyle, fontWeight: o.fontWeight };
-        case "image": return { ...base, x: o.x, y: o.y, width: o.width, height: o.height, src: o.src };
-        case "sticky": return { ...base, x: o.x, y: o.y, width: o.width, height: o.height, title: o.title, body: o.body, fill: o.fill };
-        case "table": return { ...base, x: o.x, y: o.y, cols: o.cols, rows: o.rows, colWidths: o.colWidths, rowHeights: o.rowHeights, cells: o.cells };
-        default: return base as CanvasObject;
+        case "rect": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, fill: o.fill };
+        case "circle": return { id: o.id, type: o.type, x: o.x, y: o.y, radius: o.radius, fill: o.fill };
+        case "oval": return { id: o.id, type: o.type, x: o.x, y: o.y, radiusX: o.radiusX, radiusY: o.radiusY, fill: o.fill };
+        case "triangle": return { id: o.id, type: o.type, x: o.x, y: o.y, radius: o.radius, fill: o.fill };
+        case "line": return { id: o.id, type: o.type, points: o.points, stroke: o.stroke, strokeWidth: o.strokeWidth };
+        case "freehand": return { id: o.id, type: o.type, points: o.points, stroke: o.stroke, strokeWidth: o.strokeWidth, tension: o.tension };
+        case "text": return { id: o.id, type: o.type, x: o.x, y: o.y, text: o.text, fontSize: o.fontSize, fill: o.fill, fontStyle: o.fontStyle, fontWeight: o.fontWeight };
+        case "image": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, src: o.src };
+        case "sticky": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, title: o.title, body: o.body, fill: o.fill };
+        case "table": return { id: o.id, type: o.type, x: o.x, y: o.y, cols: o.cols, rows: o.rows, colWidths: o.colWidths, rowHeights: o.rowHeights, cells: o.cells };
+        default: return o;
       }
     });
   };
@@ -443,12 +443,14 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     }
     const link = getShareLink();
     if (userId) {
-      await supabase.from("note_invites").insert({
-        note_id: currentNoteId,
-        invited_email: email,
-        invited_by: userId,
-        share_link: link,
-      }).catch(() => {});
+      try {
+        await supabase.from("note_invites").insert({
+          note_id: currentNoteId,
+          invited_email: email,
+          invited_by: userId,
+          share_link: link,
+        });
+      } catch {}
     }
     if (!collaborators.includes(email)) setCollaborators((prev) => [...prev, email]);
     setInviteEmail("");
@@ -804,7 +806,9 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
                   setObjects((prev) =>
                     prev.map((o) => {
                       if (o.id !== selectedId) return o;
-                      if (o.type === "text" || o.type === "line" || o.type === "freehand") return { ...o, fill: o.type === "text" ? newColor : o.fill, stroke: o.type !== "text" ? newColor : (o as any).stroke };
+                      if (o.type === "text") return { ...o, fill: newColor };
+                      if (o.type === "line" || o.type === "freehand") return { ...o, stroke: newColor };
+                      return o;
                       return o;
                     })
                   );
@@ -844,7 +848,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
           <button title="Save" onClick={openSaveModal} className="p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300">
             <Save size={18} />
           </button>
-          <button title="Snapshot" onClick={exportSnapshot} className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
+          <button title="Snapshot" onClick={takeSnapshot} className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
             <Camera size={18} />
           </button>
           <button title="Clear" onClick={clearCanvas} className="p-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300">
