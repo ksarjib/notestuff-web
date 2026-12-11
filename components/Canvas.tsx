@@ -56,6 +56,8 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     { id: "demo-body", type: "text", x: 40, y: 90, text: "Double-click text to edit", fontSize: 18, fill: "#374151" },
   ]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [history, setHistory] = useState<CanvasObject[][]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
   const [strokeColor, setStrokeColor] = useState("#111827");
   const [fillColor, setFillColor] = useState("#3b82f6");
   const [strokeWidth, setStrokeWidth] = useState(3);
@@ -115,9 +117,56 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     return () => document.removeEventListener("mousedown", onClick);
   }, []);
 
+  const skipHistory = useRef(false);
+
+  const pushHistory = (objs: CanvasObject[]) => {
+    setHistory((h) => {
+      const next = h.slice(0, historyIndex + 1);
+      next.push(JSON.parse(JSON.stringify(objs)));
+      return next.slice(-50);
+    });
+    setHistoryIndex((i) => Math.min(i + 1, 49));
+  };
+
+  const undo = () => {
+    if (historyIndex <= 0) return;
+    skipHistory.current = true;
+    const prev = history[historyIndex - 1];
+    setObjects(prev);
+    setHistoryIndex(historyIndex - 1);
+  };
+
+  const redo = () => {
+    if (historyIndex >= history.length - 1) return;
+    skipHistory.current = true;
+    const next = history[historyIndex + 1];
+    setObjects(next);
+    setHistoryIndex(historyIndex + 1);
+  };
+
+  // Snapshot history when objects change (skip undo/redo updates)
+  useEffect(() => {
+    if (skipHistory.current) {
+      skipHistory.current = false;
+      return;
+    }
+    pushHistory(objects);
+  }, [objects]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (editingTextId || editingCell) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "y") {
+        e.preventDefault();
+        redo();
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
         e.preventDefault();
         setObjects((prev) => prev.filter((o) => o.id !== selectedId));
@@ -127,7 +176,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, editingTextId, editingCell]);
+  }, [selectedId, editingTextId, editingCell, historyIndex, history]);
 
   const startTextEdit = (id: string, text: string, x: number, y: number, fontSize = 18) => {
     const placeholders = ["My Note Title", "Double-click text to edit", "Heading", "• ", ""];
@@ -637,6 +686,19 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     tr?.getLayer()?.batchDraw();
   };
 
+  const shareCanvasToSocial = () => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const tr = transformerRef.current;
+    const nodes = tr?.nodes() ?? [];
+    tr?.nodes([]);
+    tr?.getLayer()?.batchDraw();
+    const dataURL = stage.toDataURL({ pixelRatio: 1.5 });
+    tr?.nodes(nodes);
+    tr?.getLayer()?.batchDraw();
+    window.dispatchEvent(new CustomEvent("share-canvas-to-social", { detail: { image: dataURL, title: "Canvas snapshot" } }));
+  };
+
   const selectShape = (shape: Tool) => {
     setTool(shape);
     setShowShapes(false);
@@ -931,6 +993,9 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
           </button>
           <button title="Snapshot" onClick={takeSnapshot} className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
             <Camera size={18} />
+          </button>
+          <button title="Share to Social" onClick={shareCanvasToSocial} className="p-2 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300">
+            <Users size={18} />
           </button>
           <button title="Clear" onClick={clearCanvas} className="p-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300">
             <Trash2 size={18} />

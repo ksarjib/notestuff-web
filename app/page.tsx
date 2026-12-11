@@ -32,6 +32,10 @@ export default function Home() {
   const [shareToSocial, setShareToSocial] = useState(false);
   const [showShareConfirm, setShowShareConfirm] = useState(false);
   const [postcardTemplate, setPostcardTemplate] = useState<"stamp" | "cool" | "rock" | "love" | "sad" | "dark" | "vintage" | "minimal">("stamp");
+  const [dayImage, setDayImage] = useState<string | null>(null);
+  const [myDayId, setMyDayId] = useState<string | null>(null);
+  const [socialPosts, setSocialPosts] = useState<any[]>([]);
+  const [socialLoading, setSocialLoading] = useState(false);
 
   useEffect(() => {
     const checkSession = async () => {
@@ -73,6 +77,32 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    if (isLoggedIn && userId) {
+      loadMyDay();
+      loadSocialFeed();
+    }
+  }, [isLoggedIn, userId]);
+
+  useEffect(() => {
+    const onShareCanvas = async (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (!userId || !detail?.image) return;
+      if (!confirm("Share this canvas snapshot to Social?")) return;
+      await supabase.from("social_posts").insert({
+        user_id: userId,
+        type: "canvas",
+        title: detail.title || saveTitle || "Canvas",
+        content: { title: detail.title },
+        image_url: detail.image,
+      });
+      loadSocialFeed();
+      alert("Shared to Social!");
+    };
+    window.addEventListener("share-canvas-to-social", onShareCanvas);
+    return () => window.removeEventListener("share-canvas-to-social", onShareCanvas);
+  }, [userId, saveTitle]);
+
+  useEffect(() => {
     if (!isLoggedIn || !userId) return;
     const params = new URLSearchParams(window.location.search);
     const noteId = params.get("note");
@@ -94,6 +124,63 @@ export default function Home() {
       .eq("user_id", userId)
       .order("updated_at", { ascending: false });
     if (!error && data) setNotes(data);
+  };
+
+  const today = new Date().toISOString().slice(0, 10);
+
+  const loadMyDay = async () => {
+    if (!userId) return;
+    const { data } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", today).maybeSingle();
+    if (data) {
+      setMyDayId(data.id);
+      setMood(data.mood || "creative");
+      setDayNote(data.note || "");
+      setDayImage(data.image_url || null);
+      setPostcardTemplate(data.template || "stamp");
+      setShareToSocial(!!data.shared_to_social);
+    }
+  };
+
+  const saveMyDay = async (override?: Partial<{ mood: string; note: string; image: string | null; template: string; shared: boolean }>) => {
+    if (!userId) return;
+    const payload = {
+      user_id: userId,
+      date: today,
+      mood: override?.mood ?? mood,
+      note: override?.note ?? dayNote,
+      image_url: override?.image !== undefined ? override.image : dayImage,
+      template: override?.template ?? postcardTemplate,
+      shared_to_social: override?.shared !== undefined ? override.shared : shareToSocial,
+      updated_at: new Date().toISOString(),
+    };
+    if (myDayId) {
+      await supabase.from("my_day_posts").update(payload).eq("id", myDayId);
+    } else {
+      const { data } = await supabase.from("my_day_posts").insert(payload).select("id").single();
+      if (data) setMyDayId(data.id);
+    }
+  };
+
+  const loadSocialFeed = async () => {
+    setSocialLoading(true);
+    const { data } = await supabase.from("social_posts").select("*, users:user_id(email)").order("created_at", { ascending: false }).limit(30);
+    setSocialPosts(data || []);
+    setSocialLoading(false);
+  };
+
+  const shareToSocialFeed = async () => {
+    if (!userId) return;
+    await saveMyDay({ shared: true });
+    await supabase.from("social_posts").insert({
+      user_id: userId,
+      type: "myday",
+      source_id: myDayId,
+      title: "My Day",
+      content: { note: dayNote, mood, template: postcardTemplate },
+      image_url: dayImage,
+    });
+    setShareToSocial(true);
+    loadSocialFeed();
   };
 
   const saveCurrentAsDraft = async () => {
@@ -480,12 +567,31 @@ export default function Home() {
                           }}
                         >
                           {/* Photo */}
-                          <div className="aspect-[4/3] relative">
+                          <div className="aspect-[4/3] relative bg-zinc-200 group">
                             <img
-                              src="https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=800&q=80"
-                              alt="Cozy workspace"
+                              src={dayImage || "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=800&q=80"}
+                              alt="Postcard"
                               className="w-full h-full object-cover"
                             />
+                            <label className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition cursor-pointer">
+                              <span className="opacity-0 group-hover:opacity-100 text-white text-xs bg-black/60 px-3 py-1 rounded-full">Change photo</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  const reader = new FileReader();
+                                  reader.onload = () => {
+                                    const url = reader.result as string;
+                                    setDayImage(url);
+                                    saveMyDay({ image: url });
+                                  };
+                                  reader.readAsDataURL(file);
+                                }}
+                              />
+                            </label>
                           </div>
 
                           {/* Text */}
@@ -493,6 +599,7 @@ export default function Home() {
                             <textarea
                               value={dayNote}
                               onChange={(e) => setDayNote(e.target.value)}
+                              onBlur={() => saveMyDay()}
                               className="w-full text-[16px] leading-snug bg-transparent resize-none outline-none min-h-[64px] italic"
                               style={{
                                 fontFamily: "Georgia, 'Times New Roman', serif",
@@ -555,7 +662,7 @@ export default function Home() {
                       ] as const).map((t) => (
                         <button
                           key={t.id}
-                          onClick={() => setPostcardTemplate(t.id)}
+                          onClick={() => { setPostcardTemplate(t.id); saveMyDay({ template: t.id }); }}
                           className={`flex flex-col items-center gap-1 p-1 rounded-lg transition ${postcardTemplate === t.id ? "ring-2 ring-indigo-500" : ""}`}
                         >
                           <div className={`w-12 h-8 rounded-lg ${t.color} border-2 ${t.border}`} />
@@ -582,50 +689,39 @@ export default function Home() {
                   <span className="absolute left-3 top-2.5 text-zinc-400"><svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="7" cy="7" r="5"/><path d="M12 12l3 3"/></svg></span>
                 </div>
 
-                {/* Sample posts */}
+                {/* Real posts */}
+                {socialLoading && <div className="text-center text-zinc-400 py-8">Loading feed…</div>}
+                {!socialLoading && socialPosts.length === 0 && (
+                  <div className="text-center text-zinc-500 py-12">No shared posts yet. Share a My Day postcard or a canvas snapshot.</div>
+                )}
                 <div className="space-y-4">
-                  <div className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
-                    <div className="flex items-center gap-3 mb-3">
-                      <div className="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-indigo-600 font-medium">S</div>
-                      <div>
-                        <div className="font-medium text-sm">Sarjib Karki</div>
-                        <div className="text-xs text-zinc-500">Shared from My Day · 1h ago</div>
+                  {socialPosts.map((post) => {
+                    const name = post.users?.email?.split("@")[0] || "Someone";
+                    const time = new Date(post.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+                    return (
+                      <div key={post.id} className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
+                        <div className="flex items-center gap-3 mb-3">
+                          <div className="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-indigo-600 font-medium">
+                            {name[0]?.toUpperCase()}
+                          </div>
+                          <div>
+                            <div className="font-medium text-sm">{name}</div>
+                            <div className="text-xs text-zinc-500">{post.type === "myday" ? "Shared from My Day" : "Shared a Canvas"} · {time}</div>
+                          </div>
+                        </div>
+                        {post.content?.note && <p className="text-sm mb-3">{post.content.note}</p>}
+                        {post.title && post.type === "canvas" && <p className="text-sm font-medium mb-2">{post.title}</p>}
+                        {post.image_url && (
+                          <img src={post.image_url} alt="" className="w-full rounded-lg mb-3 max-h-64 object-cover" />
+                        )}
+                        <div className="flex items-center gap-4 text-zinc-500 text-sm">
+                          <button className="flex items-center gap-1 hover:text-red-500"><Heart size={16} /> 0</button>
+                          <button className="flex items-center gap-1 hover:text-indigo-500"><MessageCircle size={16} /> 0</button>
+                          <button className="flex items-center gap-1 hover:text-zinc-700"><Share2 size={16} /></button>
+                        </div>
                       </div>
-                    </div>
-                    <p className="text-sm mb-3">Built NoteStuff canvas architecture today. Feeling in the zone! ✨</p>
-                    <div className={`aspect-video rounded-lg flex items-center justify-center text-xs mb-3 border-2 ${
-                      postcardTemplate === "stamp" || postcardTemplate === "vintage" ? "bg-amber-50 border-amber-300 text-amber-800" :
-                      postcardTemplate === "cool" ? "bg-blue-50 border-blue-300 text-blue-800" :
-                      postcardTemplate === "rock" ? "bg-zinc-800 border-zinc-600 text-zinc-100" :
-                      postcardTemplate === "love" ? "bg-pink-50 border-pink-300 text-pink-800" :
-                      postcardTemplate === "sad" ? "bg-indigo-50 border-indigo-300 text-indigo-800" :
-                      postcardTemplate === "dark" ? "bg-zinc-900 border-zinc-700 text-zinc-200" :
-                      "bg-zinc-50 border-zinc-200 text-zinc-600"
-                    }`}>
-                      Postcard · {postcardTemplate.charAt(0).toUpperCase() + postcardTemplate.slice(1)}
-                    </div>
-                    <div className="flex items-center gap-4 text-zinc-500 text-sm">
-                      <button className="flex items-center gap-1 hover:text-red-500"><Heart size={16} /> 24</button>
-                      <button className="flex items-center gap-1 hover:text-indigo-500"><MessageCircle size={16} /> 5</button>
-                      <button className="flex items-center gap-1 hover:text-zinc-700"><Share2 size={16} /></button>
-                    </div>
-                  </div>
-
-                  <div className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
-                    <div className="flex items-center gap-3 mb-3">
-                      <div className="w-10 h-10 rounded-full bg-purple-100 dark:bg-purple-900 flex items-center justify-center text-purple-600 font-medium">A</div>
-                      <div>
-                        <div className="font-medium text-sm">Alex</div>
-                        <div className="text-xs text-zinc-500">Shared a Canvas · 3h ago</div>
-                      </div>
-                    </div>
-                    <p className="text-sm mb-3">Sarah’s UI Moodboard for NoteStuff</p>
-                    <div className="aspect-video bg-zinc-100 dark:bg-zinc-800 rounded-lg flex items-center justify-center text-xs text-zinc-500 mb-3">Canvas snapshot</div>
-                    <div className="flex gap-2 text-xs">
-                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800">#design</span>
-                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800">#canvas</span>
-                    </div>
-                  </div>
+                    );
+                  })}
                 </div>
 
                 <p className="text-center text-xs text-zinc-400 mt-6">Social feed is a placeholder — real posts and following coming later.</p>
@@ -670,7 +766,7 @@ export default function Home() {
               </button>
               <button
                 onClick={() => {
-                  setShareToSocial(true);
+                  shareToSocialFeed();
                   setShowShareConfirm(false);
                 }}
                 className="flex-1 py-2.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
