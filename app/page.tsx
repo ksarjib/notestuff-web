@@ -40,6 +40,7 @@ export default function Home() {
   const [commentText, setCommentText] = useState("");
   const [comments, setComments] = useState<Record<string, any[]>>({});
   const [likedPosts, setLikedPosts] = useState<Set<string>>(new Set());
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     const checkSession = async () => {
@@ -727,7 +728,7 @@ export default function Home() {
                   <button className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800"><Plus size={20} /></button>
                 </div>
                 <div className="relative mb-4">
-                  <input type="text" placeholder="Search" className="w-full pl-9 pr-3 py-2 rounded-full border bg-white dark:bg-zinc-900 text-sm" />
+                  <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search posts…" className="w-full pl-9 pr-3 py-2 rounded-full border bg-white dark:bg-zinc-900 text-sm" />
                   <span className="absolute left-3 top-2.5 text-zinc-400"><svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="7" cy="7" r="5"/><path d="M12 12l3 3"/></svg></span>
                 </div>
 
@@ -737,7 +738,13 @@ export default function Home() {
                   <div className="text-center text-zinc-500 py-12">No shared posts yet. Share a My Day postcard or a canvas snapshot.</div>
                 )}
                 <div className="space-y-4">
-                  {socialPosts.map((post) => {
+                  {socialPosts.filter((post) => {
+                    if (!searchQuery.trim()) return true;
+                    const q = searchQuery.toLowerCase();
+                    return (post.content?.note || "").toLowerCase().includes(q) ||
+                           (post.title || "").toLowerCase().includes(q) ||
+                           (post.users?.email || "").toLowerCase().includes(q);
+                  }).map((post) => {
                     const name = post.users?.email?.split("@")[0] || "Someone";
                     const time = new Date(post.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
                     return (
