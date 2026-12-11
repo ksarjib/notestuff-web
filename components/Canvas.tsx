@@ -379,8 +379,12 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   };
 
   const deserializeCanvas = (data: any): CanvasObject[] => {
-    if (!Array.isArray(data)) return [];
-    return data.filter((o) => o && typeof o.id === "string" && typeof o.type === "string");
+    let arr = data;
+    if (typeof data === "string") {
+      try { arr = JSON.parse(data); } catch { return []; }
+    }
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((o) => o && typeof o.id === "string" && typeof o.type === "string");
   };
 
   const performSave = async (asNew: boolean) => {
@@ -489,11 +493,34 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   const objectsRef = useRef(objects);
   useEffect(() => { objectsRef.current = objects; }, [objects]);
 
+  // Load note content whenever currentNoteId changes (handles both list clicks and share links)
+  useEffect(() => {
+    if (!currentNoteId) return;
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase.from("notes").select("canvas_data").eq("id", currentNoteId).single();
+      if (cancelled) return;
+      if (!error && data?.canvas_data) {
+        const loaded = deserializeCanvas(data.canvas_data);
+        if (loaded.length > 0) {
+          setObjects(loaded);
+          setSelectedId(null);
+          transformerRef.current?.nodes([]);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [currentNoteId]);
+
   useEffect(() => {
     const onLoad = async (e: Event) => {
       const id = (e as CustomEvent).detail;
+      if (!id || id === currentNoteId) return; // already handled by prop effect
       const { data, error } = await supabase.from("notes").select("canvas_data").eq("id", id).single();
-      if (!error && data?.canvas_data) setObjects(deserializeCanvas(data.canvas_data));
+      if (!error && data?.canvas_data) {
+        const loaded = deserializeCanvas(data.canvas_data);
+        if (loaded.length > 0) setObjects(loaded);
+      }
     };
     const onNew = () => {
       setObjects([
