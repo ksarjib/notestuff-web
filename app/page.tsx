@@ -43,6 +43,7 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState("");
   const [myDayHistory, setMyDayHistory] = useState<any[]>([]);
   const [viewingHistory, setViewingHistory] = useState<any | null>(null);
+  const [weather, setWeather] = useState<string>("");
 
   useEffect(() => {
     const checkSession = async () => {
@@ -88,6 +89,14 @@ export default function Home() {
       loadMyDay();
       loadMyDayHistory();
       loadSocialFeed();
+      // Weather (Open-Meteo, no key)
+      fetch("https://api.open-meteo.com/v1/forecast?latitude=32.81&longitude=-96.95&current_weather=true&temperature_unit=fahrenheit")
+        .then((r) => r.json())
+        .then((d) => {
+          const t = d?.current_weather?.temperature;
+          if (t != null) setWeather(`${Math.round(t)}°F`);
+        })
+        .catch(() => {});
     }
   }, [isLoggedIn, userId]);
 
@@ -671,7 +680,7 @@ export default function Home() {
                           <div className="px-4 pb-3">
                             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
                               <span>💡</span>
-                              <span>Creative & Inspired · 72°F</span>
+                              <span>Creative & Inspired{weather ? ` · ${weather}` : ""}</span>
                             </div>
                           </div>
                         </div>
