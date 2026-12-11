@@ -454,6 +454,16 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     }
   }, [objects]);
 
+  useEffect(() => {
+    const saveDraft = () => {
+      if (!userId) return;
+      const key = currentNoteId ? `notestuff:draft:${currentNoteId}` : `notestuff:draft:new:${userId}`;
+      try { localStorage.setItem(key, JSON.stringify(serializeCanvas(objectsRef.current))); } catch {}
+    };
+    window.addEventListener("beforeunload", saveDraft);
+    return () => window.removeEventListener("beforeunload", saveDraft);
+  }, [userId, currentNoteId]);
+
   // Debounced auto-save so collaborators see changes in realtime.
   // Only after this note has finished loading, so we never overwrite a saved note with placeholders.
   const loadedNoteId = useRef<string | null>(null);
@@ -484,27 +494,6 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     }, 600);
     return () => clearTimeout(timer);
   }, [objects, currentNoteId, userId, canEdit]);
-
-  // Canonical sync: pull the saved canvas so every collaborator sees the same state
-  useEffect(() => {
-    if (!currentNoteId) return;
-    let cancelled = false;
-    const pull = async () => {
-      if (applyingRemote.current) return;
-      const { data, error } = await supabase.from("notes").select("canvas_data, title, updated_at").eq("id", currentNoteId).single();
-      if (cancelled || error || !data?.canvas_data) return;
-      const loaded = deserializeCanvas(data.canvas_data);
-      const local = serializeCanvas(objectsRef.current);
-      if (JSON.stringify(loaded) !== JSON.stringify(local) && loaded.length > 0) {
-        applyingRemote.current = true;
-        setObjects(loaded);
-        setTimeout(() => { applyingRemote.current = false; }, 80);
-      }
-      if (data.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
-    };
-    const id = setInterval(pull, 1500);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [currentNoteId]);
 
   useEffect(() => {
     const close = () => {
@@ -722,8 +711,9 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     yjsReady.current = false;
     const onChange = () => {
       if (!yjsReady.current) return;
-      applyingRemote.current = true;
       const next = readObjects(handle.objects);
+      if (next.length === 0) return;
+      applyingRemote.current = true;
       setObjects(next);
       setTimeout(() => { applyingRemote.current = false; }, 40);
     };
@@ -751,22 +741,18 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       if (cancelled) return;
       const draftKey = currentNoteId ? `notestuff:draft:${currentNoteId}` : null;
       const draftRaw = draftKey ? localStorage.getItem(draftKey) : null;
-      if (!error && data?.canvas_data) {
-        const loaded = deserializeCanvas(data.canvas_data);
-        if (loaded.length > 0) {
-          setObjects(loaded);
-          setSelectedId(null);
-          transformerRef.current?.nodes([]);
-          loadedNoteId.current = currentNoteId;
-          if (yjsRef.current && yjsRef.current.objects.size === 0) {
-            writeObjects(yjsRef.current.objects, loaded);
-          }
-        } else {
-          loadedNoteId.current = currentNoteId;
-        }
-        yjsReady.current = true;
-        if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
+      const drafted = draftRaw ? deserializeCanvas(JSON.parse(draftRaw)) : [];
+      const loaded = !error && data?.canvas_data ? deserializeCanvas(data.canvas_data) : [];
+      // Prefer the local draft when it has more than the server (refresh must not drop new work)
+      const use = drafted.length >= loaded.length && drafted.length > 0 ? drafted : loaded;
+      if (use.length > 0) {
+        setObjects(use);
+        setSelectedId(null);
+        transformerRef.current?.nodes([]);
       }
+      loadedNoteId.current = currentNoteId;
+      yjsReady.current = true;
+      if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
     })();
     return () => { cancelled = true; };
   }, [currentNoteId]);
