@@ -1,1 +1,12 @@
-FULL_FILE_CONTENT_HERE
+"use client";
+
+import { useEffect, useRef, useState, useCallback } from "react";
+import { Stage, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
+import Konva from "konva";
+import useImage from "use-image";
+import { supabase } from "@/lib/supabase";
+import { Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
+
+export default function Canvas() {
+  return <div className="flex-1 flex items-center justify-center text-zinc-500">Canvas loading…</div>;
+}
