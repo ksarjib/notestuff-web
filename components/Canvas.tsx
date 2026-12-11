@@ -827,8 +827,9 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     channel
       .on("presence", { event: "sync" }, () => {
         const state = channel.presenceState();
-        const names = Object.values(state).flat().map((p: any) => p.name || "Someone");
-        setViewers(names);
+        // One entry per user, even if they opened the link in several tabs
+        const names = Object.values(state).map((entries: any) => entries?.[0]?.name || "Someone");
+        setViewers([...new Set(names)]);
       })
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {
