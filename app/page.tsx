@@ -486,6 +486,8 @@ export default function Home() {
                 <input
                   value={saveTitle}
                   onChange={(e) => setSaveTitle(e.target.value)}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => e.currentTarget.select()}
                   onBlur={() => saveNoteTitle()}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.currentTarget.blur(); } }}
                   className="font-semibold bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 rounded px-2 py-0.5 focus:border-indigo-500 focus:outline-none w-48 sm:w-64"
