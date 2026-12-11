@@ -30,7 +30,7 @@ export default function Home() {
   const [mood, setMood] = useState("creative");
   const [dayNote, setDayNote] = useState("Built the NoteStuff canvas architecture today. Feeling in the zone! ✨");
   const [shareToSocial, setShareToSocial] = useState(false);
-  const [postcardTemplate, setPostcardTemplate] = useState<"vintage" | "pastel" | "retro" | "minimal">("pastel");
+  const [postcardTemplate, setPostcardTemplate] = useState<"stamp" | "cool" | "rock" | "love" | "sad" | "dark" | "vintage" | "minimal">("stamp");
 
   useEffect(() => {
     const checkSession = async () => {
@@ -457,17 +457,25 @@ export default function Home() {
                         className="p-3"
                         style={{
                           clipPath: "url(#stampClip)",
-                          background: postcardTemplate === "vintage" ? "#fef3c7" :
-                                      postcardTemplate === "pastel" ? "#fce7f3" :
-                                      postcardTemplate === "retro" ? "#ffedd5" : "#f5f5f4",
+                          background: postcardTemplate === "stamp" ? "#fef3c7" :
+                                      postcardTemplate === "cool" ? "#dbeafe" :
+                                      postcardTemplate === "rock" ? "#1f2937" :
+                                      postcardTemplate === "love" ? "#fce7f3" :
+                                      postcardTemplate === "sad" ? "#e0e7ff" :
+                                      postcardTemplate === "dark" ? "#18181b" :
+                                      postcardTemplate === "vintage" ? "#fef3c7" : "#f5f5f4",
                         }}
                       >
                         <div
                           className="rounded-lg overflow-hidden"
                           style={{
-                            background: postcardTemplate === "vintage" ? "#fffbeb" :
-                                        postcardTemplate === "pastel" ? "#fff1f2" :
-                                        postcardTemplate === "retro" ? "#fff7ed" : "#ffffff",
+                            background: postcardTemplate === "stamp" ? "#fffbeb" :
+                                        postcardTemplate === "cool" ? "#eff6ff" :
+                                        postcardTemplate === "rock" ? "#111827" :
+                                        postcardTemplate === "love" ? "#fff1f2" :
+                                        postcardTemplate === "sad" ? "#eef2ff" :
+                                        postcardTemplate === "dark" ? "#09090b" :
+                                        postcardTemplate === "vintage" ? "#fffbeb" : "#ffffff",
                           }}
                         >
                           {/* Photo */}
@@ -487,9 +495,13 @@ export default function Home() {
                               className="w-full text-[16px] leading-snug bg-transparent resize-none outline-none min-h-[64px] italic"
                               style={{
                                 fontFamily: "Georgia, 'Times New Roman', serif",
-                                color: postcardTemplate === "vintage" ? "#78350f" :
-                                       postcardTemplate === "pastel" ? "#9d174d" :
-                                       postcardTemplate === "retro" ? "#9a3412" : "#1f2937",
+                                color: postcardTemplate === "stamp" ? "#78350f" :
+                                       postcardTemplate === "cool" ? "#1e40af" :
+                                       postcardTemplate === "rock" ? "#f9fafb" :
+                                       postcardTemplate === "love" ? "#9d174d" :
+                                       postcardTemplate === "sad" ? "#3730a3" :
+                                       postcardTemplate === "dark" ? "#e4e4e7" :
+                                       postcardTemplate === "vintage" ? "#78350f" : "#1f2937",
                               }}
                               placeholder="Write about your day..."
                             />
@@ -525,10 +537,14 @@ export default function Home() {
                     <p className="text-[11px] text-zinc-500 mb-2">Postcard templates</p>
                     <div className="flex gap-2">
                       {([
-                        { id: "vintage", name: "Vintage", color: "bg-amber-200", border: "border-amber-400" },
-                        { id: "pastel", name: "Pastel", color: "bg-pink-200", border: "border-pink-300" },
-                        { id: "retro", name: "Retro", color: "bg-orange-200", border: "border-orange-400" },
-                        { id: "minimal", name: "Minimal", color: "bg-zinc-200", border: "border-zinc-400" },
+                        { id: "stamp", name: "Stamp", color: "bg-amber-200", border: "border-amber-400" },
+                        { id: "cool", name: "Cool", color: "bg-blue-200", border: "border-blue-400" },
+                        { id: "rock", name: "Rock", color: "bg-zinc-800", border: "border-zinc-600" },
+                        { id: "love", name: "Love", color: "bg-pink-200", border: "border-pink-400" },
+                        { id: "sad", name: "Sad", color: "bg-indigo-200", border: "border-indigo-400" },
+                        { id: "dark", name: "Dark", color: "bg-zinc-900", border: "border-zinc-700" },
+                        { id: "vintage", name: "Vintage", color: "bg-amber-100", border: "border-amber-300" },
+                        { id: "minimal", name: "Minimal", color: "bg-zinc-100", border: "border-zinc-300" },
                       ] as const).map((t) => (
                         <button
                           key={t.id}
@@ -571,9 +587,12 @@ export default function Home() {
                     </div>
                     <p className="text-sm mb-3">Built NoteStuff canvas architecture today. Feeling in the zone! ✨</p>
                     <div className={`aspect-video rounded-lg flex items-center justify-center text-xs mb-3 border-2 ${
-                      postcardTemplate === "vintage" ? "bg-amber-50 border-amber-300 text-amber-800" :
-                      postcardTemplate === "pastel" ? "bg-pink-50 border-pink-200 text-pink-800" :
-                      postcardTemplate === "retro" ? "bg-orange-50 border-orange-300 text-orange-800" :
+                      postcardTemplate === "stamp" || postcardTemplate === "vintage" ? "bg-amber-50 border-amber-300 text-amber-800" :
+                      postcardTemplate === "cool" ? "bg-blue-50 border-blue-300 text-blue-800" :
+                      postcardTemplate === "rock" ? "bg-zinc-800 border-zinc-600 text-zinc-100" :
+                      postcardTemplate === "love" ? "bg-pink-50 border-pink-300 text-pink-800" :
+                      postcardTemplate === "sad" ? "bg-indigo-50 border-indigo-300 text-indigo-800" :
+                      postcardTemplate === "dark" ? "bg-zinc-900 border-zinc-700 text-zinc-200" :
                       "bg-zinc-50 border-zinc-200 text-zinc-600"
                     }`}>
                       Postcard · {postcardTemplate.charAt(0).toUpperCase() + postcardTemplate.slice(1)}
