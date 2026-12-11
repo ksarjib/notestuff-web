@@ -367,63 +367,104 @@ export default function Home() {
           )}
 
           {space === "myday" && (
-            <div className="h-full overflow-auto p-4 md:p-8 flex justify-center">
-              <div className="w-full max-w-md">
-                <div className="text-center mb-6">
-                  <p className="text-sm text-zinc-500">My Day · {new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</p>
-                  <h2 className="text-2xl font-bold mt-1">Fancy Daily Postcard</h2>
-                </div>
+            <div className="h-full overflow-auto bg-zinc-100 dark:bg-zinc-950 flex justify-center p-4 md:p-8">
+              <div className="w-full max-w-[390px]">
+                {/* Phone-like frame */}
+                <div className="bg-white dark:bg-zinc-900 rounded-[2.5rem] shadow-2xl border-8 border-zinc-900 overflow-hidden">
+                  {/* Status bar */}
+                  <div className="flex items-center justify-between px-6 py-2 text-xs bg-white dark:bg-zinc-900">
+                    <span>9:41</span>
+                    <div className="flex gap-1">
+                      <span>📶</span><span>🔋</span>
+                    </div>
+                  </div>
 
-                <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-lg border overflow-hidden">
+                  {/* Header */}
+                  <div className="px-5 pt-2 pb-3 border-b">
+                    <p className="text-[11px] text-zinc-500">My Day · {new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</p>
+                    <h2 className="text-xl font-bold tracking-tight">Fancy Daily Postcard</h2>
+                  </div>
+
                   {/* Mood */}
-                  <div className="p-4 border-b">
-                    <p className="text-sm font-medium mb-2">How are you feeling today?</p>
+                  <div className="px-5 py-3">
+                    <p className="text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">How are you feeling today?</p>
                     <div className="flex gap-2">
-                      {["creative", "focused", "peaceful"].map((m) => (
+                      {[
+                        { id: "creative", label: "✨ Creative" },
+                        { id: "focused", label: "🎯 Focused" },
+                        { id: "peaceful", label: "🌿 Peaceful" },
+                      ].map((m) => (
                         <button
-                          key={m}
-                          onClick={() => setMood(m)}
-                          className={`px-3 py-1.5 rounded-full text-xs capitalize border transition ${mood === m ? "bg-indigo-600 text-white border-indigo-600" : "bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700"}`}
+                          key={m.id}
+                          onClick={() => setMood(m.id)}
+                          className={`px-3 py-1 rounded-full text-[11px] border transition ${
+                            mood === m.id
+                              ? "bg-indigo-50 border-indigo-300 text-indigo-700 dark:bg-indigo-900/40 dark:border-indigo-600 dark:text-indigo-300"
+                              : "bg-zinc-50 border-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:border-zinc-700"
+                          }`}
                         >
-                          {m === "creative" ? "✨ Creative" : m === "focused" ? "🎯 Focused" : "🌿 Peaceful"}
+                          {m.label}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {/* Image placeholder */}
-                  <div className="aspect-[4/3] bg-gradient-to-br from-amber-100 to-orange-200 dark:from-amber-900/40 dark:to-orange-900/40 flex items-center justify-center relative">
-                    <Camera size={40} className="text-amber-600/60" />
-                    <span className="absolute bottom-3 left-3 text-xs bg-black/40 text-white px-2 py-1 rounded">Add photo (coming soon)</span>
+                  {/* Photo */}
+                  <div className="mx-5 rounded-2xl overflow-hidden aspect-[4/3] relative bg-zinc-200">
+                    <img
+                      src="https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=800&q=80"
+                      alt="Cozy workspace"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute bottom-2 right-2 bg-black/50 text-white text-[10px] px-2 py-0.5 rounded-full">
+                      Tap to change
+                    </div>
                   </div>
 
-                  {/* Note */}
-                  <div className="p-4">
+                  {/* Note text */}
+                  <div className="px-5 py-4">
                     <textarea
                       value={dayNote}
                       onChange={(e) => setDayNote(e.target.value)}
-                      className="w-full text-sm bg-transparent resize-none outline-none min-h-[80px]"
+                      className="w-full text-[15px] leading-relaxed bg-transparent resize-none outline-none min-h-[72px] font-medium"
                       placeholder="Write about your day..."
                     />
-                    <div className="flex items-center justify-between mt-3 pt-3 border-t">
-                      <span className="text-xs text-zinc-500">✨ Creative & Inspired · 72°F</span>
-                      <button className="text-xs text-indigo-600 hover:underline">Style presets</button>
+                    <div className="flex items-center gap-2 mt-2 text-xs text-zinc-500">
+                      <span className="text-amber-500">✨</span>
+                      <span>Creative & Inspired · 72°F</span>
                     </div>
                   </div>
 
                   {/* Share toggle */}
-                  <div className="px-4 py-3 bg-zinc-50 dark:bg-zinc-800/50 flex items-center justify-between border-t">
-                    <span className="text-sm">Share to Social Feed</span>
+                  <div className="mx-5 mb-3 px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/60 flex items-center justify-between">
+                    <span className="text-sm font-medium">Share to Social Feed</span>
                     <button
                       onClick={() => setShareToSocial(!shareToSocial)}
-                      className={`relative w-11 h-6 rounded-full transition ${shareToSocial ? "bg-indigo-600" : "bg-zinc-300 dark:bg-zinc-600"}`}
+                      className={`relative w-12 h-7 rounded-full transition ${shareToSocial ? "bg-indigo-600" : "bg-zinc-300 dark:bg-zinc-600"}`}
                     >
-                      <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${shareToSocial ? "translate-x-5" : ""}`} />
+                      <span className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${shareToSocial ? "translate-x-5" : ""}`} />
                     </button>
                   </div>
-                </div>
 
-                <p className="text-center text-xs text-zinc-400 mt-4">My Day features are placeholders — full journal + AI stories coming later.</p>
+                  {/* Styling presets */}
+                  <div className="px-5 pb-6">
+                    <p className="text-[11px] text-zinc-500 mb-2">Postcard styling presets</p>
+                    <div className="flex gap-2">
+                      {[
+                        { name: "Vintage", color: "bg-amber-200" },
+                        { name: "Pastel", color: "bg-pink-200" },
+                        { name: "Retro", color: "bg-orange-200" },
+                        { name: "Minimal", color: "bg-zinc-200" },
+                      ].map((p) => (
+                        <button key={p.name} className="flex flex-col items-center gap-1">
+                          <div className={`w-12 h-8 rounded-lg ${p.color} border border-zinc-200`} />
+                          <span className="text-[10px] text-zinc-500">{p.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <p className="text-center text-[11px] text-zinc-400 mt-3">My Day is a design preview — persistence & AI stories coming later.</p>
               </div>
             </div>
           )}
