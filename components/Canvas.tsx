@@ -441,6 +441,26 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     onChange?.();
   }, [objects]);
 
+  // Debounced auto-save so collaborators see changes in realtime
+  const autoSaveReady = useRef(false);
+  useEffect(() => {
+    autoSaveReady.current = false;
+    const t = setTimeout(() => { autoSaveReady.current = true; }, 1500);
+    return () => clearTimeout(t);
+  }, [currentNoteId]);
+
+  useEffect(() => {
+    if (!autoSaveReady.current || !currentNoteId || !userId || !canEdit) return;
+    const timer = setTimeout(async () => {
+      const clean = serializeCanvas(objectsRef.current);
+      await supabase.from("notes").update({
+        canvas_data: clean,
+        updated_at: new Date().toISOString(),
+      }).eq("id", currentNoteId);
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [objects, currentNoteId, userId, canEdit]);
+
   useEffect(() => {
     const close = () => {
       setContextMenu(null);
