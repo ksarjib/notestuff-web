@@ -41,6 +41,8 @@ export default function Home() {
   const [comments, setComments] = useState<Record<string, any[]>>({});
   const [likedPosts, setLikedPosts] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState("");
+  const [myDayHistory, setMyDayHistory] = useState<any[]>([]);
+  const [viewingHistory, setViewingHistory] = useState<any | null>(null);
 
   useEffect(() => {
     const checkSession = async () => {
@@ -84,6 +86,7 @@ export default function Home() {
   useEffect(() => {
     if (isLoggedIn && userId) {
       loadMyDay();
+      loadMyDayHistory();
       loadSocialFeed();
     }
   }, [isLoggedIn, userId]);
@@ -132,6 +135,12 @@ export default function Home() {
   };
 
   const today = new Date().toISOString().slice(0, 10);
+
+  const loadMyDayHistory = async () => {
+    if (!userId) return;
+    const { data } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).order("date", { ascending: false }).limit(30);
+    setMyDayHistory(data || []);
+  };
 
   const loadMyDay = async () => {
     if (!userId) return;
@@ -715,7 +724,38 @@ export default function Home() {
                     </div>
                   </div>
                 </div>
-                <p className="text-center text-[11px] text-zinc-400 mt-3">My Day is a design preview — persistence & AI stories coming later.</p>
+                {/* Past days */}
+                <div className="mt-6">
+                  <h3 className="text-sm font-semibold mb-2">Past days</h3>
+                  {myDayHistory.length === 0 && <p className="text-xs text-zinc-400">No past posts yet.</p>}
+                  <div className="space-y-2">
+                    {myDayHistory.map((h) => (
+                      <button
+                        key={h.id}
+                        onClick={() => setViewingHistory(h)}
+                        className="w-full text-left p-3 rounded-xl bg-white dark:bg-zinc-900 border text-sm hover:shadow"
+                      >
+                        <div className="font-medium">{h.date}</div>
+                        <div className="text-xs text-zinc-500 truncate">{h.note || "—"}</div>
+                        <div className="text-[10px] text-zinc-400 mt-1 capitalize">{h.template} · {h.mood}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {viewingHistory && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setViewingHistory(null)}>
+                    <div className="bg-white dark:bg-zinc-900 rounded-2xl p-5 max-w-sm w-full mx-4" onClick={(e) => e.stopPropagation()}>
+                      <div className="text-sm text-zinc-500 mb-1">{viewingHistory.date}</div>
+                      <div className="font-medium mb-2 capitalize">{viewingHistory.mood} · {viewingHistory.template}</div>
+                      {viewingHistory.image_url && <img src={viewingHistory.image_url} alt="" className="w-full rounded-lg mb-2 max-h-40 object-cover" />}
+                      <p className="text-sm mb-4">{viewingHistory.note}</p>
+                      <button onClick={() => setViewingHistory(null)} className="w-full py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-sm">Close</button>
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-center text-[11px] text-zinc-400 mt-3">My Day posts are saved. AI stories coming later.</p>
               </div>
             </div>
           )}
