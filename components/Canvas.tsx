@@ -5,6 +5,7 @@ import { Stage, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image 
 import Konva from "konva";
 import useImage from "use-image";
 import { supabase } from "@/lib/supabase";
+import { openNoteDoc, writeObjects, readObjects, type YjsHandle } from "@/lib/yjsSync";
 import { Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
 
 type Tool = "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
@@ -710,6 +711,37 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const objectsRef = useRef(objects);
   useEffect(() => { objectsRef.current = objects; }, [objects]);
 
+  const yjsRef = useRef<YjsHandle | null>(null);
+  const yjsReady = useRef(false);
+
+  // Yjs document for this note. Remote updates replace local objects.
+  useEffect(() => {
+    if (!currentNoteId || !userId) return;
+    const handle = openNoteDoc(currentNoteId, userId);
+    yjsRef.current = handle;
+    yjsReady.current = false;
+    const onChange = () => {
+      if (!yjsReady.current) return;
+      applyingRemote.current = true;
+      const next = readObjects(handle.objects);
+      setObjects(next);
+      setTimeout(() => { applyingRemote.current = false; }, 40);
+    };
+    handle.objects.observe(onChange);
+    return () => {
+      handle.objects.unobserve(onChange);
+      handle.destroy();
+      yjsRef.current = null;
+    };
+  }, [currentNoteId, userId]);
+
+  // Push local edits into Yjs (skipped when the change came from Yjs)
+  useEffect(() => {
+    if (!yjsRef.current || !yjsReady.current) return;
+    if (applyingRemote.current) return;
+    writeObjects(yjsRef.current.objects, objects);
+  }, [objects]);
+
   // Load note content whenever currentNoteId changes (handles both list clicks and share links)
   useEffect(() => {
     if (!currentNoteId) return;
@@ -726,9 +758,13 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           setSelectedId(null);
           transformerRef.current?.nodes([]);
           loadedNoteId.current = currentNoteId;
+          if (yjsRef.current && yjsRef.current.objects.size === 0) {
+            writeObjects(yjsRef.current.objects, loaded);
+          }
         } else {
           loadedNoteId.current = currentNoteId;
         }
+        yjsReady.current = true;
         if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
       }
     })();
