@@ -698,25 +698,15 @@ export default function Home() {
                         className="p-3"
                         style={{
                           clipPath: "url(#stampClip)",
-                          background: postcardTemplate === "stamp" ? "#fef3c7" :
-                                      postcardTemplate === "cool" ? "#dbeafe" :
-                                      postcardTemplate === "rock" ? "#1f2937" :
-                                      postcardTemplate === "love" ? "#fce7f3" :
-                                      postcardTemplate === "sad" ? "#e0e7ff" :
-                                      postcardTemplate === "dark" ? "#18181b" :
-                                      postcardTemplate === "vintage" ? "#fef3c7" : "#f5f5f4",
+                          background: postcardTemplate === "love" ? "#fce7f3" :
+                                      postcardTemplate === "dark" ? "#18181b" : "#dbeafe",
                         }}
                       >
                         <div
                           className="rounded-lg overflow-hidden"
                           style={{
-                            background: postcardTemplate === "stamp" ? "#fffbeb" :
-                                        postcardTemplate === "cool" ? "#eff6ff" :
-                                        postcardTemplate === "rock" ? "#111827" :
-                                        postcardTemplate === "love" ? "#fff1f2" :
-                                        postcardTemplate === "sad" ? "#eef2ff" :
-                                        postcardTemplate === "dark" ? "#09090b" :
-                                        postcardTemplate === "vintage" ? "#fffbeb" : "#ffffff",
+                            background: postcardTemplate === "love" ? "#fff1f2" :
+                                        postcardTemplate === "dark" ? "#09090b" : "#eff6ff",
                           }}
                         >
                           {/* Photo */}
@@ -765,13 +755,8 @@ export default function Home() {
                               className="w-full text-[16px] leading-snug bg-transparent resize-none outline-none min-h-[64px] italic"
                               style={{
                                 fontFamily: "Georgia, 'Times New Roman', serif",
-                                color: postcardTemplate === "stamp" ? "#78350f" :
-                                       postcardTemplate === "cool" ? "#1e40af" :
-                                       postcardTemplate === "rock" ? "#f9fafb" :
-                                       postcardTemplate === "love" ? "#9d174d" :
-                                       postcardTemplate === "sad" ? "#3730a3" :
-                                       postcardTemplate === "dark" ? "#e4e4e7" :
-                                       postcardTemplate === "vintage" ? "#78350f" : "#1f2937",
+                                color: postcardTemplate === "love" ? "#9d174d" :
+                                       postcardTemplate === "dark" ? "#e4e4e7" : "#1e40af",
                               }}
                               placeholder="Write about your day..."
                             />
