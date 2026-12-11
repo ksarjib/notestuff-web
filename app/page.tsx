@@ -36,6 +36,10 @@ export default function Home() {
   const [myDayId, setMyDayId] = useState<string | null>(null);
   const [socialPosts, setSocialPosts] = useState<any[]>([]);
   const [socialLoading, setSocialLoading] = useState(false);
+  const [openComments, setOpenComments] = useState<string | null>(null);
+  const [commentText, setCommentText] = useState("");
+  const [comments, setComments] = useState<Record<string, any[]>>({});
+  const [likedPosts, setLikedPosts] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     const checkSession = async () => {
@@ -164,8 +168,46 @@ export default function Home() {
   const loadSocialFeed = async () => {
     setSocialLoading(true);
     const { data } = await supabase.from("social_posts").select("*, users:user_id(email)").order("created_at", { ascending: false }).limit(30);
-    setSocialPosts(data || []);
+    const posts = data || [];
+    // attach like counts
+    for (const p of posts) {
+      const { count } = await supabase.from("social_likes").select("*", { count: "exact", head: true }).eq("post_id", p.id);
+      p.like_count = count || 0;
+      const { count: cCount } = await supabase.from("social_comments").select("*", { count: "exact", head: true }).eq("post_id", p.id);
+      p.comment_count = cCount || 0;
+    }
+    setSocialPosts(posts);
+    if (userId) {
+      const { data: myLikes } = await supabase.from("social_likes").select("post_id").eq("user_id", userId);
+      setLikedPosts(new Set((myLikes || []).map((l: any) => l.post_id)));
+    }
     setSocialLoading(false);
+  };
+
+  const toggleLike = async (postId: string) => {
+    if (!userId) return;
+    const already = likedPosts.has(postId);
+    if (already) {
+      await supabase.from("social_likes").delete().eq("post_id", postId).eq("user_id", userId);
+      setLikedPosts((s) => { const n = new Set(s); n.delete(postId); return n; });
+    } else {
+      await supabase.from("social_likes").insert({ post_id: postId, user_id: userId });
+      setLikedPosts((s) => new Set(s).add(postId));
+    }
+    loadSocialFeed();
+  };
+
+  const loadComments = async (postId: string) => {
+    const { data } = await supabase.from("social_comments").select("*, users:user_id(email)").eq("post_id", postId).order("created_at");
+    setComments((c) => ({ ...c, [postId]: data || [] }));
+  };
+
+  const addComment = async (postId: string) => {
+    if (!userId || !commentText.trim()) return;
+    await supabase.from("social_comments").insert({ post_id: postId, user_id: userId, text: commentText.trim() });
+    setCommentText("");
+    loadComments(postId);
+    loadSocialFeed();
   };
 
   const shareToSocialFeed = async () => {
@@ -715,10 +757,34 @@ export default function Home() {
                           <img src={post.image_url} alt="" className="w-full rounded-lg mb-3 max-h-64 object-cover" />
                         )}
                         <div className="flex items-center gap-4 text-zinc-500 text-sm">
-                          <button className="flex items-center gap-1 hover:text-red-500"><Heart size={16} /> 0</button>
-                          <button className="flex items-center gap-1 hover:text-indigo-500"><MessageCircle size={16} /> 0</button>
+                          <button onClick={() => toggleLike(post.id)} className={`flex items-center gap-1 hover:text-red-500 ${likedPosts.has(post.id) ? "text-red-500" : ""}`}>
+                            <Heart size={16} fill={likedPosts.has(post.id) ? "currentColor" : "none"} /> {post.like_count || 0}
+                          </button>
+                          <button onClick={() => { setOpenComments(openComments === post.id ? null : post.id); if (openComments !== post.id) loadComments(post.id); }} className="flex items-center gap-1 hover:text-indigo-500">
+                            <MessageCircle size={16} /> {post.comment_count || 0}
+                          </button>
                           <button className="flex items-center gap-1 hover:text-zinc-700"><Share2 size={16} /></button>
                         </div>
+                        {openComments === post.id && (
+                          <div className="mt-3 pt-3 border-t space-y-2">
+                            {(comments[post.id] || []).map((c: any) => (
+                              <div key={c.id} className="text-sm">
+                                <span className="font-medium">{c.users?.email?.split("@")[0] || "Someone"}</span>
+                                <span className="text-zinc-600 dark:text-zinc-400"> {c.text}</span>
+                              </div>
+                            ))}
+                            <div className="flex gap-2">
+                              <input
+                                value={commentText}
+                                onChange={(e) => setCommentText(e.target.value)}
+                                onKeyDown={(e) => e.key === "Enter" && addComment(post.id)}
+                                placeholder="Write a comment…"
+                                className="flex-1 text-sm px-2 py-1.5 border rounded-lg bg-transparent"
+                              />
+                              <button onClick={() => addComment(post.id)} className="px-3 py-1.5 text-sm rounded-lg bg-indigo-600 text-white">Post</button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
