@@ -34,7 +34,7 @@ type CanvasObject =
   | { id: string; type: "sticky"; x: number; y: number; width: number; height: number; title: string; body: string; fill: string };
 
 function CanvasImage({ obj, common }: { obj: Extract<CanvasObject, { type: "image" }>; common: any }) {
-  const [image] = useImage(obj.src);
+  const [image] = useImage(obj.src, "anonymous");
   return <KonvaImage {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} image={image} />;
 }
 
@@ -271,18 +271,26 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     setSelectedId(id);
   };
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const src = reader.result as string;
-      const id = crypto.randomUUID();
-      setObjects((prev) => [...prev, { id, type: "image", x: 80, y: 140, width: 220, height: 160, src }]);
-      setTool("select");
-    };
-    reader.readAsDataURL(file);
     e.target.value = "";
+    if (!file) return;
+    const id = crypto.randomUUID();
+    let src = "";
+    if (userId) {
+      const path = `${userId}/canvas/${Date.now()}-${file.name}`;
+      const { error } = await supabase.storage.from("notestuff").upload(path, file, { upsert: true });
+      if (!error) src = supabase.storage.from("notestuff").getPublicUrl(path).data.publicUrl;
+    }
+    if (!src) {
+      src = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.readAsDataURL(file);
+      });
+    }
+    setObjects((prev) => [...prev, { id, type: "image", x: 80, y: 140, width: 220, height: 160, src }]);
+    setTool("select");
   };
 
   const checkDeselect = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
@@ -461,7 +469,12 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         canvas_data: clean,
         updated_at: new Date().toISOString(),
       }).eq("id", currentNoteId);
-    }, 1000);
+      supabase.channel(`live:${currentNoteId}`).send({
+        type: "broadcast",
+        event: "canvas",
+        payload: { canvas_data: clean, title, from: userId },
+      });
+    }, 600);
     return () => clearTimeout(timer);
   }, [objects, currentNoteId, userId, canEdit]);
 
@@ -675,7 +688,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     if (!currentNoteId) return;
     let cancelled = false;
     (async () => {
-      const { data, error } = await supabase.from("notes").select("canvas_data").eq("id", currentNoteId).single();
+      const { data, error } = await supabase.from("notes").select("canvas_data, title").eq("id", currentNoteId).single();
       if (cancelled) return;
       if (!error && data?.canvas_data) {
         const loaded = deserializeCanvas(data.canvas_data);
@@ -687,6 +700,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         } else {
           loadedNoteId.current = currentNoteId;
         }
+        if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
       }
     })();
     return () => { cancelled = true; };
@@ -755,6 +769,23 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     return () => { cancelled = true; supabase.removeChannel(channel); };
   }, [currentNoteId]);
 
+  // Broadcast channel: live canvas updates without depending on postgres realtime
+  useEffect(() => {
+    if (!currentNoteId) return;
+    const channel = supabase.channel(`live:${currentNoteId}`);
+    channel
+      .on("broadcast", { event: "canvas" }, ({ payload }) => {
+        if (!payload || payload.from === userId) return;
+        if (payload.canvas_data) {
+          const loaded = deserializeCanvas(payload.canvas_data);
+          if (loaded.length > 0) setObjects(loaded);
+        }
+        if (payload.title) window.dispatchEvent(new CustomEvent("note-title", { detail: payload.title }));
+      })
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [currentNoteId, userId]);
+
   // Realtime: reload canvas when someone else saves this note
   useEffect(() => {
     if (!currentNoteId) return;
@@ -764,11 +795,12 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "notes", filter: `id=eq.${currentNoteId}` },
         (payload) => {
-          const data = payload.new as { canvas_data?: any };
+          const data = payload.new as { canvas_data?: any; title?: string };
           if (data?.canvas_data) {
             const loaded = deserializeCanvas(data.canvas_data);
             if (loaded.length > 0) setObjects(loaded);
           }
+          if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
         }
       )
       .subscribe();

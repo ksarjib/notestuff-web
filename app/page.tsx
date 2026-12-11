@@ -136,7 +136,15 @@ export default function Home() {
       alert("Shared to Social!");
     };
     window.addEventListener("share-canvas-to-social", onShareCanvas);
-    return () => window.removeEventListener("share-canvas-to-social", onShareCanvas);
+    const onTitle = (e: Event) => {
+      const t = (e as CustomEvent).detail;
+      if (t) setSaveTitle(t);
+    };
+    window.addEventListener("note-title", onTitle);
+    return () => {
+      window.removeEventListener("share-canvas-to-social", onShareCanvas);
+      window.removeEventListener("note-title", onTitle);
+    };
   }, [userId, saveTitle]);
 
   useEffect(() => {
@@ -147,6 +155,9 @@ export default function Home() {
       setCurrentNoteId(noteId);
       setView("canvas");
       setSpace("notes");
+      supabase.from("notes").select("title").eq("id", noteId).maybeSingle().then(({ data }) => {
+        if (data?.title) setSaveTitle(data.title);
+      });
       setTimeout(() => {
         window.dispatchEvent(new CustomEvent("load-note", { detail: noteId }));
       }, 300);
