@@ -60,6 +60,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   const [fillColor, setFillColor] = useState("#3b82f6");
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [isDrawing, setIsDrawing] = useState(false);
+  const [resizing, setResizing] = useState<{ tableId: string; type: "col" | "row"; index: number; start: number; startSize: number } | null>(null);
 
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState("");
@@ -412,18 +413,6 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
       onSaved?.();
     }
   };
-    }
-    if (error) {
-      alert("Could not save: " + error.message);
-    } else {
-      if (savedId && savedId !== currentNoteId) {
-        window.dispatchEvent(new CustomEvent("note-saved", { detail: { id: savedId, title: payload.title } }));
-      }
-      setShowSuccess(true);
-      setTimeout(() => setShowSuccess(false), 2500);
-      onSaved?.();
-    }
-  };
 
   const getShareLink = () => {
     if (!currentNoteId) return "";
@@ -552,6 +541,8 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
       window.removeEventListener("check-and-draft", onCheckAndDraft);
     };
   }, [userId, currentNoteId, onSaved]);
+
+  const takeSnapshot = () => {
     const stage = stageRef.current;
     if (!stage) return;
     const tr = transformerRef.current;
@@ -565,7 +556,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     link.click();
     tr?.nodes(nodes);
     tr?.getLayer()?.batchDraw();
-  }, []);
+  };
 
   const selectShape = (shape: Tool) => {
     setTool(shape);
@@ -651,6 +642,8 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     });
     setContextMenu(null);
   };
+
+  const updateTable = (tableId: string, updater: (t: Extract<CanvasObject, { type: "table" }>) => Extract<CanvasObject, { type: "table" }>) => {
     setObjects((prev) => prev.map((o) => (o.id === tableId && o.type === "table" ? updater(o) : o)));
   };
 
