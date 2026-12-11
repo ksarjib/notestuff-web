@@ -300,6 +300,14 @@ export default function Home() {
     setStoryLoading(false);
   };
 
+  const saveNoteTitle = async () => {
+    const next = saveTitle.trim() || "Untitled Note";
+    setSaveTitle(next);
+    if (!currentNoteId || !userId) return;
+    const { error } = await supabase.from("notes").update({ title: next }).eq("id", currentNoteId);
+    if (error) console.error("rename", error);
+  };
+
   const addTagToNote = async (noteId: string, tag: string) => {
     const note = notes.find((n) => n.id === noteId);
     if (!note || !tag.trim()) return;
@@ -478,13 +486,11 @@ export default function Home() {
                 <input
                   value={saveTitle}
                   onChange={(e) => setSaveTitle(e.target.value)}
-                  onBlur={() => {
-                    if (currentNoteId && userId) {
-                      supabase.from("notes").update({ title: saveTitle.trim() || "Untitled Note" }).eq("id", currentNoteId);
-                    }
-                  }}
-                  className="font-semibold bg-transparent border-b border-transparent hover:border-zinc-300 focus:border-indigo-500 focus:outline-none w-48 sm:w-64 truncate"
+                  onBlur={() => saveNoteTitle()}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.currentTarget.blur(); } }}
+                  className="font-semibold bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 rounded px-2 py-0.5 focus:border-indigo-500 focus:outline-none w-48 sm:w-64"
                   aria-label="Note name"
+                  placeholder="Note name"
                 />
               ) : (
                 <h1 className="font-semibold truncate">
