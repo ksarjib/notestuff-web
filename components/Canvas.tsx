@@ -463,6 +463,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   useEffect(() => {
     if (!currentNoteId || !userId || !canEdit) return;
     if (loadedNoteId.current !== currentNoteId) return;
+    if (applyingRemote.current) return;
     const current = objectsRef.current;
     // Don't persist the empty demo placeholder over a real note
     const isDemo = current.length === 2 && current[0]?.id === "demo-heading" && current[1]?.id === "demo-body";
@@ -473,7 +474,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         canvas_data: clean,
         updated_at: new Date().toISOString(),
       }).eq("id", currentNoteId);
-      supabase.channel(`live:${currentNoteId}`).send({
+      liveChannel.current?.send({
         type: "broadcast",
         event: "canvas",
         payload: { canvas_data: clean, title, from: userId },
@@ -779,21 +780,36 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     return () => { cancelled = true; supabase.removeChannel(channel); };
   }, [currentNoteId]);
 
-  // Broadcast channel: live canvas updates without depending on postgres realtime
+  // One subscribed channel for live canvas sync. Everyone on the note sees the same objects and positions.
+  const liveChannel = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const applyingRemote = useRef(false);
   useEffect(() => {
     if (!currentNoteId) return;
-    const channel = supabase.channel(`live:${currentNoteId}`);
+    const channel = supabase.channel(`live:${currentNoteId}`, { config: { broadcast: { self: false } } });
+    liveChannel.current = channel;
     channel
       .on("broadcast", { event: "canvas" }, ({ payload }) => {
         if (!payload || payload.from === userId) return;
         if (payload.canvas_data) {
+          applyingRemote.current = true;
           const loaded = deserializeCanvas(payload.canvas_data);
-          if (loaded.length > 0) setObjects(loaded);
+          setObjects(loaded);
+          setTimeout(() => { applyingRemote.current = false; }, 50);
         }
         if (payload.title) window.dispatchEvent(new CustomEvent("note-title", { detail: payload.title }));
       })
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
+      .on("broadcast", { event: "request" }, ({ payload }) => {
+        if (payload?.from === userId) return;
+        const clean = serializeCanvas(objectsRef.current);
+        if (clean.length === 0) return;
+        channel.send({ type: "broadcast", event: "canvas", payload: { canvas_data: clean, title, from: userId } });
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          channel.send({ type: "broadcast", event: "request", payload: { from: userId } });
+        }
+      });
+    return () => { liveChannel.current = null; supabase.removeChannel(channel); };
   }, [currentNoteId, userId]);
 
   // Realtime: reload canvas when someone else saves this note
