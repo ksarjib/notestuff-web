@@ -470,10 +470,11 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     if (isDemo) return;
     const timer = setTimeout(async () => {
       const clean = serializeCanvas(objectsRef.current);
-      await supabase.from("notes").update({
+      const { error: saveErr } = await supabase.from("notes").update({
         canvas_data: clean,
         updated_at: new Date().toISOString(),
       }).eq("id", currentNoteId);
+      if (saveErr) console.error("autosave", saveErr);
       liveChannel.current?.send({
         type: "broadcast",
         event: "canvas",
@@ -482,6 +483,27 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     }, 600);
     return () => clearTimeout(timer);
   }, [objects, currentNoteId, userId, canEdit]);
+
+  // Canonical sync: pull the saved canvas so every collaborator sees the same state
+  useEffect(() => {
+    if (!currentNoteId) return;
+    let cancelled = false;
+    const pull = async () => {
+      if (applyingRemote.current) return;
+      const { data, error } = await supabase.from("notes").select("canvas_data, title, updated_at").eq("id", currentNoteId).single();
+      if (cancelled || error || !data?.canvas_data) return;
+      const loaded = deserializeCanvas(data.canvas_data);
+      const local = serializeCanvas(objectsRef.current);
+      if (JSON.stringify(loaded) !== JSON.stringify(local) && loaded.length > 0) {
+        applyingRemote.current = true;
+        setObjects(loaded);
+        setTimeout(() => { applyingRemote.current = false; }, 80);
+      }
+      if (data.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
+    };
+    const id = setInterval(pull, 1500);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [currentNoteId]);
 
   useEffect(() => {
     const close = () => {
@@ -703,10 +725,6 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           setObjects(loaded);
           setSelectedId(null);
           transformerRef.current?.nodes([]);
-          loadedNoteId.current = currentNoteId;
-        } else if (draftRaw) {
-          const drafted = deserializeCanvas(JSON.parse(draftRaw));
-          if (drafted.length > 0) setObjects(drafted);
           loadedNoteId.current = currentNoteId;
         } else {
           loadedNoteId.current = currentNoteId;
