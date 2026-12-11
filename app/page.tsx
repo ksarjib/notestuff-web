@@ -30,6 +30,7 @@ export default function Home() {
   const [mood, setMood] = useState("creative");
   const [dayNote, setDayNote] = useState("Built the NoteStuff canvas architecture today. Feeling in the zone! ✨");
   const [shareToSocial, setShareToSocial] = useState(false);
+  const [postcardTemplate, setPostcardTemplate] = useState<"vintage" | "pastel" | "retro" | "minimal">("pastel");
 
   useEffect(() => {
     const checkSession = async () => {
@@ -409,29 +410,39 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {/* Photo */}
-                  <div className="mx-5 rounded-2xl overflow-hidden aspect-[4/3] relative bg-zinc-200">
-                    <img
-                      src="https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=800&q=80"
-                      alt="Cozy workspace"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute bottom-2 right-2 bg-black/50 text-white text-[10px] px-2 py-0.5 rounded-full">
-                      Tap to change
+                  {/* Photo + Note — template styled */}
+                  <div className={`mx-4 mb-3 rounded-2xl overflow-hidden border-2 transition ${
+                    postcardTemplate === "vintage" ? "bg-amber-50 border-amber-300" :
+                    postcardTemplate === "pastel" ? "bg-pink-50 border-pink-200" :
+                    postcardTemplate === "retro" ? "bg-orange-50 border-orange-300" :
+                    "bg-white border-zinc-200"
+                  }`}>
+                    <div className="aspect-[4/3] relative bg-zinc-200">
+                      <img
+                        src="https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=800&q=80"
+                        alt="Cozy workspace"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="absolute bottom-2 right-2 bg-black/50 text-white text-[10px] px-2 py-0.5 rounded-full">
+                        Tap to change
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Note text */}
-                  <div className="px-5 py-4">
-                    <textarea
-                      value={dayNote}
-                      onChange={(e) => setDayNote(e.target.value)}
-                      className="w-full text-[15px] leading-relaxed bg-transparent resize-none outline-none min-h-[72px] font-medium"
-                      placeholder="Write about your day..."
-                    />
-                    <div className="flex items-center gap-2 mt-2 text-xs text-zinc-500">
-                      <span className="text-amber-500">✨</span>
-                      <span>Creative & Inspired · 72°F</span>
+                    <div className="px-4 py-3">
+                      <textarea
+                        value={dayNote}
+                        onChange={(e) => setDayNote(e.target.value)}
+                        className={`w-full text-[15px] leading-relaxed bg-transparent resize-none outline-none min-h-[72px] font-medium ${
+                          postcardTemplate === "vintage" ? "text-amber-900" :
+                          postcardTemplate === "pastel" ? "text-pink-900" :
+                          postcardTemplate === "retro" ? "text-orange-900" :
+                          "text-zinc-900 dark:text-zinc-100"
+                        }`}
+                        placeholder="Write about your day..."
+                      />
+                      <div className="flex items-center gap-2 mt-1 text-xs text-zinc-500">
+                        <span className="text-amber-500">✨</span>
+                        <span>Creative & Inspired · 72°F</span>
+                      </div>
                     </div>
                   </div>
 
@@ -448,17 +459,21 @@ export default function Home() {
 
                   {/* Styling presets */}
                   <div className="px-5 pb-6">
-                    <p className="text-[11px] text-zinc-500 mb-2">Postcard styling presets</p>
+                    <p className="text-[11px] text-zinc-500 mb-2">Postcard templates</p>
                     <div className="flex gap-2">
-                      {[
-                        { name: "Vintage", color: "bg-amber-200" },
-                        { name: "Pastel", color: "bg-pink-200" },
-                        { name: "Retro", color: "bg-orange-200" },
-                        { name: "Minimal", color: "bg-zinc-200" },
-                      ].map((p) => (
-                        <button key={p.name} className="flex flex-col items-center gap-1">
-                          <div className={`w-12 h-8 rounded-lg ${p.color} border border-zinc-200`} />
-                          <span className="text-[10px] text-zinc-500">{p.name}</span>
+                      {([
+                        { id: "vintage", name: "Vintage", color: "bg-amber-200", border: "border-amber-400" },
+                        { id: "pastel", name: "Pastel", color: "bg-pink-200", border: "border-pink-300" },
+                        { id: "retro", name: "Retro", color: "bg-orange-200", border: "border-orange-400" },
+                        { id: "minimal", name: "Minimal", color: "bg-zinc-200", border: "border-zinc-400" },
+                      ] as const).map((t) => (
+                        <button
+                          key={t.id}
+                          onClick={() => setPostcardTemplate(t.id)}
+                          className={`flex flex-col items-center gap-1 p-1 rounded-lg transition ${postcardTemplate === t.id ? "ring-2 ring-indigo-500" : ""}`}
+                        >
+                          <div className={`w-12 h-8 rounded-lg ${t.color} border-2 ${t.border}`} />
+                          <span className="text-[10px] text-zinc-500">{t.name}</span>
                         </button>
                       ))}
                     </div>
@@ -492,7 +507,14 @@ export default function Home() {
                       </div>
                     </div>
                     <p className="text-sm mb-3">Built NoteStuff canvas architecture today. Feeling in the zone! ✨</p>
-                    <div className="aspect-video bg-gradient-to-br from-amber-100 to-orange-200 dark:from-amber-900/40 dark:to-orange-900/40 rounded-lg flex items-center justify-center text-xs text-amber-700 mb-3">Postcard preview</div>
+                    <div className={`aspect-video rounded-lg flex items-center justify-center text-xs mb-3 border-2 ${
+                      postcardTemplate === "vintage" ? "bg-amber-50 border-amber-300 text-amber-800" :
+                      postcardTemplate === "pastel" ? "bg-pink-50 border-pink-200 text-pink-800" :
+                      postcardTemplate === "retro" ? "bg-orange-50 border-orange-300 text-orange-800" :
+                      "bg-zinc-50 border-zinc-200 text-zinc-600"
+                    }`}>
+                      Postcard · {postcardTemplate.charAt(0).toUpperCase() + postcardTemplate.slice(1)}
+                    </div>
                     <div className="flex items-center gap-4 text-zinc-500 text-sm">
                       <button className="flex items-center gap-1 hover:text-red-500"><Heart size={16} /> 24</button>
                       <button className="flex items-center gap-1 hover:text-indigo-500"><MessageCircle size={16} /> 5</button>
