@@ -47,6 +47,7 @@ export default function Home() {
   const [noteTagFilter, setNoteTagFilter] = useState("");
   const [newTag, setNewTag] = useState("");
   const [weather, setWeather] = useState<string>("");
+  const [displayDate, setDisplayDate] = useState("");
   const [story, setStory] = useState("");
   const [storyLoading, setStoryLoading] = useState(false);
 
@@ -91,6 +92,7 @@ export default function Home() {
 
   useEffect(() => {
     if (isLoggedIn && userId) {
+      setDisplayDate(new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }));
       loadMyDay();
       loadMyDayHistory();
       loadSocialFeed();
@@ -162,7 +164,7 @@ export default function Home() {
     setNotesLoading(false);
   };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const getToday = () => new Date().toISOString().slice(0, 10);
 
   const loadMyDayHistory = async () => {
     if (!userId) return;
@@ -172,7 +174,7 @@ export default function Home() {
 
   const loadMyDay = async () => {
     if (!userId) return;
-    const { data } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", today).maybeSingle();
+    const { data } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", getToday()).maybeSingle();
     if (data) {
       setMyDayId(data.id);
       setMood(data.mood || "creative");
@@ -187,7 +189,7 @@ export default function Home() {
     if (!userId) return;
     const payload = {
       user_id: userId,
-      date: today,
+      date: getToday(),
       mood: override?.mood ?? mood,
       note: override?.note ?? dayNote,
       image_url: override?.image !== undefined ? override.image : dayImage,
@@ -604,7 +606,7 @@ export default function Home() {
 
                   {/* Header */}
                   <div className="px-5 pt-2 pb-3 border-b">
-                    <p className="text-[11px] text-zinc-500">My Day · {new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</p>
+                    <p className="text-[11px] text-zinc-500">My Day{displayDate ? ` · ${displayDate}` : ""}</p>
                     <h2 className="text-xl font-bold tracking-tight">Fancy Daily Postcard</h2>
                   </div>
 
