@@ -20,6 +20,7 @@ export default function Home() {
   const [user, setUser] = useState("");
   const [userId, setUserId] = useState<string | null>(null);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
+  const [notesLoading, setNotesLoading] = useState(false);
   const [view, setView] = useState<"canvas" | "notes">("canvas");
   const [space, setSpace] = useState<Space>("notes");
   const [currentNoteId, setCurrentNoteId] = useState<string | null>(null);
@@ -93,6 +94,7 @@ export default function Home() {
       loadMyDay();
       loadMyDayHistory();
       loadSocialFeed();
+      loadNotesList();
       // Weather (Open-Meteo, no key)
       fetch("https://api.open-meteo.com/v1/forecast?latitude=32.81&longitude=-96.95&current_weather=true&temperature_unit=fahrenheit")
         .then((r) => r.json())
@@ -139,12 +141,25 @@ export default function Home() {
 
   const loadNotesList = async () => {
     if (!userId) return;
-    const { data, error } = await supabase
+    setNotesLoading(true);
+    // Try with tags; fall back if the column doesn't exist yet
+    let { data, error } = await supabase
       .from("notes")
       .select("id, title, updated_at, canvas_data, tags")
       .eq("user_id", userId)
       .order("updated_at", { ascending: false });
+    if (error) {
+      const fallback = await supabase
+        .from("notes")
+        .select("id, title, updated_at, canvas_data")
+        .eq("user_id", userId)
+        .order("updated_at", { ascending: false });
+      data = fallback.data;
+      error = fallback.error;
+    }
     if (!error && data) setNotes(data);
+    else console.error("loadNotesList", error);
+    setNotesLoading(false);
   };
 
   const today = new Date().toISOString().slice(0, 10);
@@ -519,7 +534,10 @@ export default function Home() {
                   className="px-3 py-1.5 text-sm border rounded-lg bg-transparent w-48"
                 />
               </div>
-              {notes.length === 0 && (
+              {notesLoading && (
+                <div className="text-center text-zinc-400 py-20">Loading notes…</div>
+              )}
+              {!notesLoading && notes.length === 0 && (
                 <div className="text-center text-zinc-500 py-20">No saved notes yet. Create one from the canvas.</div>
               )}
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">

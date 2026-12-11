@@ -441,23 +441,27 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     onChange?.();
   }, [objects]);
 
-  // Debounced auto-save so collaborators see changes in realtime
-  const autoSaveReady = useRef(false);
+  // Debounced auto-save so collaborators see changes in realtime.
+  // Only after this note has finished loading, so we never overwrite a saved note with placeholders.
+  const loadedNoteId = useRef<string | null>(null);
   useEffect(() => {
-    autoSaveReady.current = false;
-    const t = setTimeout(() => { autoSaveReady.current = true; }, 1500);
-    return () => clearTimeout(t);
+    loadedNoteId.current = null;
   }, [currentNoteId]);
 
   useEffect(() => {
-    if (!autoSaveReady.current || !currentNoteId || !userId || !canEdit) return;
+    if (!currentNoteId || !userId || !canEdit) return;
+    if (loadedNoteId.current !== currentNoteId) return;
+    const current = objectsRef.current;
+    // Don't persist the empty demo placeholder over a real note
+    const isDemo = current.length === 2 && current[0]?.id === "demo-heading" && current[1]?.id === "demo-body";
+    if (isDemo) return;
     const timer = setTimeout(async () => {
       const clean = serializeCanvas(objectsRef.current);
       await supabase.from("notes").update({
         canvas_data: clean,
         updated_at: new Date().toISOString(),
       }).eq("id", currentNoteId);
-    }, 800);
+    }, 1000);
     return () => clearTimeout(timer);
   }, [objects, currentNoteId, userId, canEdit]);
 
@@ -656,6 +660,9 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
           setObjects(loaded);
           setSelectedId(null);
           transformerRef.current?.nodes([]);
+          loadedNoteId.current = currentNoteId;
+        } else {
+          loadedNoteId.current = currentNoteId;
         }
       }
     })();
