@@ -78,7 +78,10 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [collaborators, setCollaborators] = useState<string[]>([]);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(true);
+  const [access, setAccess] = useState<"owner" | "read" | "write">("owner");
+  const [shareAccess, setShareAccess] = useState<"read" | "write">("write");
+  const canEdit = access === "owner" || access === "write";
   const [messages, setMessages] = useState<{ id: string; from: string; text: string; time: string }[]>([]);
   const [showTableDropdown, setShowTableDropdown] = useState(false);
   const [tableRows, setTableRows] = useState(3);
@@ -167,7 +170,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
         redo();
         return;
       }
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
+      if (canEdit && (e.key === "Delete" || e.key === "Backspace") && selectedId) {
         e.preventDefault();
         setObjects((prev) => prev.filter((o) => o.id !== selectedId));
         setSelectedId(null);
@@ -352,6 +355,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   const getPointer = () => stageRef.current?.getPointerPosition() ?? null;
 
   const handlePointerDown = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+    if (!canEdit && tool !== "select") return;
     const pos = getPointer();
     if (!pos) return;
 
@@ -517,9 +521,10 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     }
   };
 
-  const getShareLink = () => {
+  const getShareLink = (mode: "read" | "write" = shareAccess) => {
     if (!currentNoteId) return "";
-    return `${typeof window !== "undefined" ? window.location.origin : ""}/?note=${currentNoteId}`;
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return `${origin}/?note=${currentNoteId}&access=${mode}`;
   };
 
   const copyShareLink = async () => {
@@ -552,6 +557,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
         note_id: currentNoteId,
         invited_email: email,
         invited_by: userId,
+        access: shareAccess,
       };
       // share_link is optional until migration 007 is applied
       const withLink = await supabase.from("note_invites").insert({ ...row, share_link: link });
@@ -565,7 +571,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     let emailErr = "";
     try {
       const { data, error } = await supabase.functions.invoke("send-invite", {
-        body: { email, link, noteTitle: title || "a note", invitedBy: userId?.slice(0, 8) || "Someone" },
+        body: { email, link, noteTitle: title || "a note", invitedBy: userId?.slice(0, 8) || "Someone", access: shareAccess },
       });
       if (error) {
         emailErr = error.message || "Function error";
@@ -602,14 +608,16 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     }
   };
 
-  const sendChat = () => {
+  const sendChat = async () => {
     const text = chatInput.trim();
-    if (!text) return;
-    setMessages((prev) => [
-      ...prev,
-      { id: crypto.randomUUID(), from: "You", text, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
-    ]);
+    if (!text || !currentNoteId || !userId) return;
     setChatInput("");
+    await supabase.from("note_messages").insert({
+      note_id: currentNoteId,
+      user_id: userId,
+      author_name: userId.slice(0, 6),
+      text,
+    });
   };
 
   const objectsRef = useRef(objects);
@@ -632,6 +640,67 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
       }
     })();
     return () => { cancelled = true; };
+  }, [currentNoteId]);
+
+  // Resolve access (owner / read / write) and register collaborator from share link
+  useEffect(() => {
+    if (!currentNoteId || !userId) return;
+    let cancelled = false;
+    (async () => {
+      const { data: note } = await supabase.from("notes").select("user_id").eq("id", currentNoteId).single();
+      if (cancelled) return;
+      if (note?.user_id === userId) {
+        setAccess("owner");
+        return;
+      }
+      const params = new URLSearchParams(window.location.search);
+      const requested = params.get("access") === "write" ? "write" : "read";
+      const { data: existing } = await supabase.from("note_collaborators").select("access").eq("note_id", currentNoteId).eq("user_id", userId).maybeSingle();
+      if (existing?.access) {
+        setAccess(existing.access === "write" ? "write" : "read");
+      } else {
+        await supabase.from("note_collaborators").insert({
+          note_id: currentNoteId,
+          user_id: userId,
+          access: requested,
+        });
+        setAccess(requested);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [currentNoteId, userId]);
+
+  // Realtime chat
+  useEffect(() => {
+    if (!currentNoteId) return;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase.from("note_messages").select("*").eq("note_id", currentNoteId).order("created_at");
+      if (!cancelled && data) {
+        setMessages(data.map((m: any) => ({
+          id: m.id,
+          from: m.author_name || "Someone",
+          text: m.text,
+          time: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        })));
+      }
+    })();
+    const channel = supabase
+      .channel(`chat:${currentNoteId}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "note_messages", filter: `note_id=eq.${currentNoteId}` }, (payload) => {
+        const m = payload.new as any;
+        setMessages((prev) => {
+          if (prev.some((x) => x.id === m.id)) return prev;
+          return [...prev, {
+            id: m.id,
+            from: m.author_name || "Someone",
+            text: m.text,
+            time: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          }];
+        });
+      })
+      .subscribe();
+    return () => { cancelled = true; supabase.removeChannel(channel); };
   }, [currentNoteId]);
 
   // Realtime: reload canvas when someone else saves this note
@@ -1068,6 +1137,9 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
       </div>
 
       <div ref={containerRef} className="flex-1 relative overflow-hidden bg-white p-1" style={{ minHeight: "55vh" }}>
+        {!canEdit && (
+          <div className="absolute top-2 left-2 z-10 bg-amber-100 text-amber-800 text-xs px-2 py-1 rounded-full">Read-only</div>
+        )}
         {viewers.length > 1 && (
           <div className="absolute top-2 right-2 z-10 flex items-center gap-1 bg-white/90 dark:bg-zinc-900/90 border rounded-full px-2 py-1 text-xs shadow">
             <span className="w-2 h-2 rounded-full bg-green-500" />
@@ -1089,7 +1161,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
         >
           <Layer>
             {objects.map((obj) => {
-              const common = { id: obj.id, draggable: tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id), onContextMenu: (e: any) => handleContextMenu(e, obj.id) };
+              const common = { id: obj.id, draggable: canEdit && tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id), onContextMenu: (e: any) => handleContextMenu(e, obj.id) };
               if (obj.type === "rect") return <Rect key={obj.id} {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} fill={obj.fill} />;
               if (obj.type === "circle") return <Circle key={obj.id} {...common} x={obj.x} y={obj.y} radius={obj.radius} fill={obj.fill} />;
               if (obj.type === "oval") return <Ellipse key={obj.id} {...common} x={obj.x} y={obj.y} radiusX={obj.radiusX} radiusY={obj.radiusY} fill={obj.fill} />;
@@ -1100,7 +1172,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
               if (obj.type === "image") return <CanvasImage key={obj.id} obj={obj} common={common} />;
               if (obj.type === "sticky") {
                 return (
-                  <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={tool === "select"} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
+                  <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={canEdit && tool === "select"} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
                     <Rect width={obj.width} height={obj.height} fill={obj.fill} cornerRadius={8} shadowBlur={4} shadowOpacity={0.15} />
                     <Text
                       text={obj.title}
@@ -1133,7 +1205,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
                 const rowYs = obj.rowHeights.map((h) => { const y = yAcc; yAcc += h; return y; });
 
                 return (
-                  <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={tool === "select" && !resizing} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
+                  <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={canEdit && tool === "select" && !resizing} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
                     {obj.cells.map((row, ri) =>
                       row.map((cell, ci) => {
                         const isHeader = ri === 0;
@@ -1281,11 +1353,11 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
         )}
       </div>
 
-      {/* Chat panel below canvas when collaborators exist */}
-      {collaborators.length > 0 && (
+      {/* Chat panel below canvas in collaborative mode */}
+      {currentNoteId && (
         <div className="border-t bg-white dark:bg-zinc-900 shrink-0">
           <button onClick={() => setChatOpen((o) => !o)} className="w-full px-4 py-2 text-left text-sm font-medium flex items-center justify-between hover:bg-zinc-50 dark:hover:bg-zinc-800">
-            <span>Chat with collaborators ({collaborators.length})</span>
+            <span>Chat {access !== "owner" ? `(${access})` : ""} {viewers.length > 1 ? `· ${viewers.length} online` : ""}</span>
             <span className="text-xs text-zinc-400">{chatOpen ? "Hide" : "Show"}</span>
           </button>
           {chatOpen && (
@@ -1399,10 +1471,18 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowInvite(false)}>
           <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-semibold mb-1">Share & collaborate</h2>
-            <p className="text-sm text-zinc-500 mb-4">Anyone with the link can open this note. Save the note first if you haven’t.</p>
+            <p className="text-sm text-zinc-500 mb-4">Choose access, then share the link or invite by email. Collaborators can chat below the canvas and see changes in real time.</p>
 
             <div className="mb-4">
-              <label className="block text-xs font-medium mb-1">Shareable link (copy and send)</label>
+              <label className="block text-xs font-medium mb-1">Access</label>
+              <div className="flex gap-2">
+                <button onClick={() => setShareAccess("read")} className={`flex-1 py-2 rounded-lg text-sm border ${shareAccess === "read" ? "bg-indigo-600 text-white border-indigo-600" : ""}`}>Read-only</button>
+                <button onClick={() => setShareAccess("write")} className={`flex-1 py-2 rounded-lg text-sm border ${shareAccess === "write" ? "bg-indigo-600 text-white border-indigo-600" : ""}`}>Can edit</button>
+              </div>
+            </div>
+
+            <div className="mb-4">
+              <label className="block text-xs font-medium mb-1">Shareable link ({shareAccess === "write" ? "can edit" : "read-only"})</label>
               <div className="flex gap-2">
                 <input
                   readOnly
