@@ -548,30 +548,50 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     setInviteStatus("Sending invite…");
 
     if (userId) {
-      try {
-        await supabase.from("note_invites").insert({
-          note_id: currentNoteId,
-          invited_email: email,
-          invited_by: userId,
-          share_link: link,
-        });
-      } catch {}
+      const row: Record<string, string> = {
+        note_id: currentNoteId,
+        invited_email: email,
+        invited_by: userId,
+      };
+      // share_link is optional until migration 007 is applied
+      const withLink = await supabase.from("note_invites").insert({ ...row, share_link: link });
+      if (withLink.error) {
+        await supabase.from("note_invites").insert(row);
+      }
     }
 
     // Send email automatically via Edge Function
-    const { data, error } = await supabase.functions.invoke("send-invite", {
-      body: { email, link, noteTitle: title || "a note", invitedBy: userId?.slice(0, 8) || "Someone" },
-    });
+    let emailOk = false;
+    let emailErr = "";
+    try {
+      const { data, error } = await supabase.functions.invoke("send-invite", {
+        body: { email, link, noteTitle: title || "a note", invitedBy: userId?.slice(0, 8) || "Someone" },
+      });
+      if (error) {
+        emailErr = error.message || "Function error";
+      } else if (data?.error) {
+        emailErr = typeof data.error === "string" ? data.error : JSON.stringify(data.error);
+      } else if (data?.ok) {
+        emailOk = true;
+      } else {
+        emailErr = "Unexpected response";
+      }
+    } catch (e: any) {
+      emailErr = e?.message || "Could not reach send-invite";
+    }
 
     if (!collaborators.includes(email)) setCollaborators((prev) => [...prev, email]);
     setInviteEmail("");
     setChatOpen(true);
 
-    if (error || data?.error) {
-      setInviteStatus(`Saved invite, but email failed: ${error?.message || data?.error || "unknown"}. Copy the link and send it manually.`);
+    if (!emailOk) {
+      const hint = emailErr.includes("404") || emailErr.includes("not found") || emailErr.includes("Failed to send")
+        ? " Deploy the send-invite function and set RESEND_API_KEY."
+        : "";
+      setInviteStatus(`Invite saved. Email not sent: ${emailErr}.${hint}`);
       setMessages((prev) => [
         ...prev,
-        { id: crypto.randomUUID(), from: "System", text: `Invite saved for ${email} (email send failed). Link: ${link}`, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
+        { id: crypto.randomUUID(), from: "System", text: `Invite saved for ${email}. Email failed (${emailErr}). Link: ${link}`, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
       ]);
     } else {
       setInviteStatus(`Invite emailed to ${email}.`);
