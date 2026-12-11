@@ -38,7 +38,7 @@ function CanvasImage({ obj, common }: { obj: Extract<CanvasObject, { type: "imag
   return <KonvaImage {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} image={image} />;
 }
 
-export default function Canvas({ userId, currentNoteId, title, onSaved, onChange }: { userId?: string | null; currentNoteId?: string | null; title?: string; onSaved?: () => void; onChange?: () => void }) {
+export default function Canvas({ userId, currentNoteId, title, displayName, onSaved, onChange }: { userId?: string | null; currentNoteId?: string | null; title?: string; displayName?: string; onSaved?: () => void; onChange?: () => void }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
@@ -82,7 +82,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   const [access, setAccess] = useState<"owner" | "read" | "write">("owner");
   const [shareAccess, setShareAccess] = useState<"read" | "write">("write");
   const canEdit = access === "owner" || access === "write";
-  const [messages, setMessages] = useState<{ id: string; from: string; text: string; time: string }[]>([]);
+  const [messages, setMessages] = useState<{ id: string; from: string; text: string; time: string; image?: string | null }[]>([]);
   const [showTableDropdown, setShowTableDropdown] = useState(false);
   const [tableRows, setTableRows] = useState(3);
   const [tableCols, setTableCols] = useState(3);
@@ -639,8 +639,31 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     await supabase.from("note_messages").insert({
       note_id: currentNoteId,
       user_id: userId,
-      author_name: userId.slice(0, 6),
+      author_name: displayName || "Someone",
       text,
+    });
+  };
+
+  const sendChatImage = async (file: File) => {
+    if (!currentNoteId || !userId) return;
+    const path = `${userId}/chat/${Date.now()}-${file.name}`;
+    const { error } = await supabase.storage.from("notestuff").upload(path, file, { upsert: true });
+    let imageUrl = "";
+    if (!error) {
+      imageUrl = supabase.storage.from("notestuff").getPublicUrl(path).data.publicUrl;
+    } else {
+      imageUrl = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.readAsDataURL(file);
+      });
+    }
+    await supabase.from("note_messages").insert({
+      note_id: currentNoteId,
+      user_id: userId,
+      author_name: displayName || "Someone",
+      text: "",
+      image_url: imageUrl,
     });
   };
 
@@ -708,6 +731,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
           id: m.id,
           from: m.author_name || "Someone",
           text: m.text,
+          image: m.image_url || null,
           time: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         })));
       }
@@ -722,6 +746,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
             id: m.id,
             from: m.author_name || "Someone",
             text: m.text,
+            image: m.image_url || null,
             time: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           }];
         });
@@ -765,7 +790,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
       })
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {
-          await channel.track({ name: userId.slice(0, 6), online_at: new Date().toISOString() });
+          await channel.track({ name: displayName || "Someone", online_at: new Date().toISOString() });
         }
       });
     return () => { supabase.removeChannel(channel); };
@@ -1393,8 +1418,11 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
                 {messages.length === 0 && <div className="text-zinc-400 text-center py-4">No messages yet. Say hi!</div>}
                 {messages.map((m) => (
                   <div key={m.id} className="flex gap-2">
-                    <span className="font-medium text-xs w-16 shrink-0">{m.from}</span>
-                    <span className="flex-1">{m.text}</span>
+                    <span className="font-medium text-xs w-24 shrink-0 truncate">{m.from}</span>
+                    <span className="flex-1">
+                      {m.text}
+                      {m.image && <img src={m.image} alt="" className="mt-1 max-h-32 rounded-lg" />}
+                    </span>
                     <span className="text-xs text-zinc-400">{m.time}</span>
                   </div>
                 ))}
@@ -1407,6 +1435,10 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
                   placeholder="Type a message…"
                   className="flex-1 px-3 py-1.5 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
+                <label className="p-2 rounded-lg border cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-800" title="Share image">
+                  <ImageIcon size={16} />
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) sendChatImage(f); e.target.value = ""; }} />
+                </label>
                 <button onClick={sendChat} className="p-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700">
                   <Send size={16} />
                 </button>

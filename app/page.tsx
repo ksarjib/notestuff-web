@@ -12,6 +12,9 @@ export default function Home() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
   const [username, setUsername] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -56,6 +59,7 @@ export default function Home() {
       const { data } = await supabase.auth.getSession();
       if (data.session?.user) {
         setUser(data.session.user.email?.split("@")[0] || data.session.user.email || "");
+        setDisplayName(data.session.user.user_metadata?.full_name || data.session.user.user_metadata?.username || data.session.user.email?.split("@")[0] || "Someone");
         setUserId(data.session.user.id);
         setIsLoggedIn(true);
       }
@@ -66,6 +70,7 @@ export default function Home() {
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
         setUser(session.user.email?.split("@")[0] || session.user.email || "");
+        setDisplayName(session.user.user_metadata?.full_name || session.user.user_metadata?.username || session.user.email?.split("@")[0] || "Someone");
         setUserId(session.user.id);
         setIsLoggedIn(true);
       } else {
@@ -345,18 +350,21 @@ export default function Home() {
       return;
     }
     setLoading(true);
-    const email = username.includes("@") ? username : `${username}@notestuff.app`;
+    const emailAddr = email.includes("@") ? email : `${username}@notestuff.app`;
     const { error: signUpError } = await supabase.auth.signUp({
-      email,
+      email: emailAddr,
       password,
-      options: { emailRedirectTo: "https://notestuff-ksarjibs-projects.vercel.app" },
+      options: {
+        emailRedirectTo: "https://notestuff-ksarjibs-projects.vercel.app",
+        data: { full_name: fullName.trim(), username: username.trim() },
+      },
     });
     setLoading(false);
     if (signUpError) {
       setError(signUpError.message);
     } else {
       setIsRegistering(false);
-      const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+      const { error: signInError } = await supabase.auth.signInWithPassword({ email: emailAddr, password });
       if (signInError) setError("Account created. Please sign in.");
     }
   };
@@ -393,10 +401,27 @@ export default function Home() {
             <p className="text-sm text-zinc-500 mt-1">Notes · My Day · Social</p>
           </div>
           <form onSubmit={isRegistering ? handleRegister : handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium mb-1">Email or username</label>
-              <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="you@example.com" required />
-            </div>
+            {isRegistering ? (
+              <>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Full name</label>
+                  <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Your name" required />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Username</label>
+                  <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="username" required />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Email</label>
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="you@example.com" required />
+                </div>
+              </>
+            ) : (
+              <div>
+                <label className="block text-sm font-medium mb-1">Email or username</label>
+                <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="you@example.com" required />
+              </div>
+            )}
             <div>
               <label className="block text-sm font-medium mb-1">Password</label>
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="••••••••" required />
@@ -616,6 +641,7 @@ export default function Home() {
               userId={userId}
               currentNoteId={currentNoteId}
               title={saveTitle}
+              displayName={displayName}
               onSaved={loadNotesList}
               onChange={() => setHasUnsavedChanges(true)}
             />
