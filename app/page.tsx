@@ -154,7 +154,7 @@ export default function Home() {
         .select("id, title, updated_at, canvas_data")
         .eq("user_id", userId)
         .order("updated_at", { ascending: false });
-      data = fallback.data;
+      data = (fallback.data || []).map((n) => ({ ...n, tags: [] as string[] }));
       error = fallback.error;
     }
     if (!error && data) setNotes(data);
