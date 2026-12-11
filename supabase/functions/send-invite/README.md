@@ -1,18 +1,22 @@
 # send-invite
 
-Sends collaboration invite emails via Resend.
+Sends collaboration invites using **Supabase’s built-in mailer** (`auth.admin.inviteUserByEmail`).
+No Resend or custom SMTP required.
 
-## Setup
-1. Create a free account at https://resend.com and get an API key.
-2. Set the secret:
-   ```bash
-   supabase secrets set RESEND_API_KEY=re_your_key
-   # optional:
-   supabase secrets set FROM_EMAIL="NoteStuff <invites@yourdomain.com>"
-   ```
-3. Deploy:
-   ```bash
-   supabase functions deploy send-invite
-   ```
+## Deploy
+```bash
+supabase functions deploy send-invite
+```
 
-Until this is deployed, the app still records the invite in `note_invites` and shows a message if the email send fails.
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
+
+## Optional: customize the email
+Supabase Dashboard → Authentication → Email Templates → **Invite user**
+
+You can mention the note, for example:
+```
+You've been invited to collaborate on a NoteStuff note.
+Follow the link to accept and open it.
+```
+
+The `redirectTo` is the shared note URL, so after they accept they land on the canvas.
