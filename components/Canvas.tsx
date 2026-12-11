@@ -84,6 +84,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   const [highlightedRow, setHighlightedRow] = useState<number | null>(null);
   const [highlightedCol, setHighlightedCol] = useState<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; type: "row" | "col"; index: number } | null>(null);
+  const [elementMenu, setElementMenu] = useState<{ x: number; y: number; id: string } | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -249,6 +250,56 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
     }
   };
 
+  const handleContextMenu = (e: Konva.KonvaEventObject<PointerEvent>, id: string) => {
+    e.evt.preventDefault();
+    e.cancelBubble = true;
+    // Select the element first
+    setSelectedId(id);
+    const node = stageRef.current?.findOne("#" + id);
+    if (node && transformerRef.current) {
+      transformerRef.current.nodes([node]);
+      transformerRef.current.getLayer()?.batchDraw();
+    }
+    setElementMenu({ x: e.evt.clientX, y: e.evt.clientY, id });
+    setContextMenu(null);
+  };
+
+  const bringToFront = (id: string) => {
+    setObjects((prev) => {
+      const obj = prev.find((o) => o.id === id);
+      if (!obj) return prev;
+      return [...prev.filter((o) => o.id !== id), obj];
+    });
+    setElementMenu(null);
+  };
+
+  const sendToBack = (id: string) => {
+    setObjects((prev) => {
+      const obj = prev.find((o) => o.id === id);
+      if (!obj) return prev;
+      return [obj, ...prev.filter((o) => o.id !== id)];
+    });
+    setElementMenu(null);
+  };
+
+  const deleteObject = (id: string) => {
+    setObjects((prev) => prev.filter((o) => o.id !== id));
+    setSelectedId(null);
+    transformerRef.current?.nodes([]);
+    setElementMenu(null);
+  };
+
+  const editObject = (id: string) => {
+    const obj = objects.find((o) => o.id === id);
+    if (!obj) return;
+    if (obj.type === "text") {
+      startTextEdit(obj.id, obj.text, obj.x, obj.y, obj.fontSize);
+    } else if (obj.type === "sticky") {
+      startTextEdit(obj.id, obj.title, obj.x + 10, obj.y + 10, 16);
+    }
+    setElementMenu(null);
+  };
+
   const getPointer = () => stageRef.current?.getPointerPosition() ?? null;
 
   const handlePointerDown = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
@@ -338,7 +389,10 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
   }, [objects]);
 
   useEffect(() => {
-    const close = () => setContextMenu(null);
+    const close = () => {
+      setContextMenu(null);
+      setElementMenu(null);
+    };
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
   }, []);
@@ -895,11 +949,12 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
           onTouchStart={handlePointerDown}
           onTouchMove={handlePointerMove}
           onTouchEnd={handlePointerUp}
+          onContextMenu={(e) => { e.evt.preventDefault(); }}
           style={{ background: "#ffffff", borderRadius: "0.5rem", boxShadow: "0 1px 3px rgb(0 0 0 / 0.08)", touchAction: "none" }}
         >
           <Layer>
             {objects.map((obj) => {
-              const common = { id: obj.id, draggable: tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id) };
+              const common = { id: obj.id, draggable: tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id), onContextMenu: (e: any) => handleContextMenu(e, obj.id) };
               if (obj.type === "rect") return <Rect key={obj.id} {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} fill={obj.fill} />;
               if (obj.type === "circle") return <Circle key={obj.id} {...common} x={obj.x} y={obj.y} radius={obj.radius} fill={obj.fill} />;
               if (obj.type === "oval") return <Ellipse key={obj.id} {...common} x={obj.x} y={obj.y} radiusX={obj.radiusX} radiusY={obj.radiusY} fill={obj.fill} />;
@@ -910,7 +965,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
               if (obj.type === "image") return <CanvasImage key={obj.id} obj={obj} common={common} />;
               if (obj.type === "sticky") {
                 return (
-                  <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={tool === "select"} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)}>
+                  <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={tool === "select"} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
                     <Rect width={obj.width} height={obj.height} fill={obj.fill} cornerRadius={8} shadowBlur={4} shadowOpacity={0.15} />
                     <Text
                       text={obj.title}
@@ -943,7 +998,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
                 const rowYs = obj.rowHeights.map((h) => { const y = yAcc; yAcc += h; return y; });
 
                 return (
-                  <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={tool === "select" && !resizing} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)}>
+                  <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={tool === "select" && !resizing} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
                     {obj.cells.map((row, ri) =>
                       row.map((cell, ci) => {
                         const isHeader = ri === 0;
@@ -987,7 +1042,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
                             height={h}
                             fill={highlightedRow === ri ? "#3b82f6" : "#e5e7eb"}
                             onClick={(e) => { e.cancelBubble = true; setHighlightedRow(ri); setHighlightedCol(null); }}
-                            onContextMenu={(e) => { e.evt.preventDefault(); e.cancelBubble = true; setHighlightedRow(ri); setContextMenu({ x: e.evt.clientX, y: e.evt.clientY, type: "row", index: ri }); }}
+                            onContextMenu={(e) => { e.evt.preventDefault(); e.cancelBubble = true; setHighlightedRow(ri); setContextMenu({ x: e.evt.clientX, y: e.evt.clientY, type: "row", index: ri }); setElementMenu(null); }}
                           />
                         ))}
                         {obj.colWidths.map((w, ci) => (
@@ -999,7 +1054,7 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
                             height={12}
                             fill={highlightedCol === ci ? "#3b82f6" : "#e5e7eb"}
                             onClick={(e) => { e.cancelBubble = true; setHighlightedCol(ci); setHighlightedRow(null); }}
-                            onContextMenu={(e) => { e.evt.preventDefault(); e.cancelBubble = true; setHighlightedCol(ci); setContextMenu({ x: e.evt.clientX, y: e.evt.clientY, type: "col", index: ci }); }}
+                            onContextMenu={(e) => { e.evt.preventDefault(); e.cancelBubble = true; setHighlightedCol(ci); setContextMenu({ x: e.evt.clientX, y: e.evt.clientY, type: "col", index: ci }); setElementMenu(null); }}
                           />
                         ))}
                       </>
@@ -1147,6 +1202,30 @@ export default function Canvas({ userId, currentNoteId, title, onSaved, onChange
               <button onClick={() => deleteHighlightedCol(selectedId, contextMenu.index)} className="block w-full text-left px-3 py-1.5 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30">Delete column</button>
             </>
           )}
+        </div>
+      )}
+
+      {elementMenu && (
+        <div
+          className="fixed z-50 bg-white dark:bg-zinc-900 border rounded-lg shadow-lg py-1 min-w-[160px]"
+          style={{ left: elementMenu.x, top: elementMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {(() => {
+            const obj = objects.find((o) => o.id === elementMenu.id);
+            const canEdit = obj?.type === "text" || obj?.type === "sticky";
+            return (
+              <>
+                <button onClick={() => bringToFront(elementMenu.id)} className="block w-full text-left px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">Bring to front</button>
+                <button onClick={() => sendToBack(elementMenu.id)} className="block w-full text-left px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">Send to back</button>
+                {canEdit && (
+                  <button onClick={() => editObject(elementMenu.id)} className="block w-full text-left px-3 py-1.5 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">Edit</button>
+                )}
+                <div className="border-t my-1" />
+                <button onClick={() => deleteObject(elementMenu.id)} className="block w-full text-left px-3 py-1.5 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30">Delete</button>
+              </>
+            );
+          })()}
         </div>
       )}
 
