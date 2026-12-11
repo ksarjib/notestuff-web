@@ -47,3 +47,14 @@ Open http://localhost:3000
 - `app/` – App Router pages
 - `components/` – Reusable UI & canvas components (create as needed)
 - `lib/` – Supabase client, utilities
+
+## Tests
+
+Run before adding a feature:
+
+```bash
+npm run test:regression   # fast checks that existing features are still wired
+npm test                  # vitest integration tests
+```
+
+`test:regression` must stay green. It covers note rename, three spaces, My Day postcard (no phone chrome), Cool/Love/Dark themes, share confirmation, past posts, select tool, context menu, undo/redo, share access, chat, and auto-save.
