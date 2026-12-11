@@ -30,6 +30,7 @@ export default function Home() {
   const [mood, setMood] = useState("creative");
   const [dayNote, setDayNote] = useState("Built the NoteStuff canvas architecture today. Feeling in the zone! ✨");
   const [shareToSocial, setShareToSocial] = useState(false);
+  const [showShareConfirm, setShowShareConfirm] = useState(false);
   const [postcardTemplate, setPostcardTemplate] = useState<"stamp" | "cool" | "rock" | "love" | "sad" | "dark" | "vintage" | "minimal">("stamp");
 
   useEffect(() => {
@@ -525,7 +526,13 @@ export default function Home() {
                       <span className="text-amber-500">✨</span> Share to Social Feed
                     </span>
                     <button
-                      onClick={() => setShareToSocial(!shareToSocial)}
+                      onClick={() => {
+                        if (!shareToSocial) {
+                          setShowShareConfirm(true);
+                        } else {
+                          setShareToSocial(false);
+                        }
+                      }}
                       className={`relative w-12 h-7 rounded-full transition ${shareToSocial ? "bg-indigo-600" : "bg-zinc-300 dark:bg-zinc-600"}`}
                     >
                       <span className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${shareToSocial ? "translate-x-5" : ""}`} />
@@ -645,6 +652,35 @@ export default function Home() {
           })}
         </nav>
       </div>
+
+      {/* Share confirmation dialog */}
+      {showShareConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowShareConfirm(false)}>
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-semibold mb-2">Share to Social?</h3>
+            <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-5">
+              This will make your My Day postcard visible on the Social feed for friends to see. Are you sure you want to share it?
+            </p>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setShowShareConfirm(false)}
+                className="flex-1 py-2.5 rounded-lg border border-zinc-300 dark:border-zinc-700 font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setShareToSocial(true);
+                  setShowShareConfirm(false);
+                }}
+                className="flex-1 py-2.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
+              >
+                Yes, share
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
