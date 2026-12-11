@@ -671,16 +671,25 @@ export default function Home() {
                                 type="file"
                                 accept="image/*"
                                 className="hidden"
-                                onChange={(e) => {
+                                onChange={async (e) => {
                                   const file = e.target.files?.[0];
-                                  if (!file) return;
-                                  const reader = new FileReader();
-                                  reader.onload = () => {
-                                    const url = reader.result as string;
-                                    setDayImage(url);
-                                    saveMyDay({ image: url });
-                                  };
-                                  reader.readAsDataURL(file);
+                                  if (!file || !userId) return;
+                                  // Prefer Supabase Storage; fall back to data URL
+                                  const path = `${userId}/${Date.now()}-${file.name}`;
+                                  const { error } = await supabase.storage.from("notestuff").upload(path, file, { upsert: true });
+                                  if (!error) {
+                                    const { data } = supabase.storage.from("notestuff").getPublicUrl(path);
+                                    setDayImage(data.publicUrl);
+                                    saveMyDay({ image: data.publicUrl });
+                                  } else {
+                                    const reader = new FileReader();
+                                    reader.onload = () => {
+                                      const url = reader.result as string;
+                                      setDayImage(url);
+                                      saveMyDay({ image: url });
+                                    };
+                                    reader.readAsDataURL(file);
+                                  }
                                 }}
                               />
                             </label>
