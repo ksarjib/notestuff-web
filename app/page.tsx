@@ -5,7 +5,7 @@ import Canvas from "@/components/Canvas";
 import { Menu, X, LogOut, Download, Trash2, FilePlus, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Settings, User, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
-type NoteSummary = { id: string; title: string; updated_at: string; canvas_data?: any };
+type NoteSummary = { id: string; title: string; updated_at: string; canvas_data?: any; tags?: string[] };
 type Space = "notes" | "myday" | "social";
 
 export default function Home() {
@@ -43,6 +43,8 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState("");
   const [myDayHistory, setMyDayHistory] = useState<any[]>([]);
   const [viewingHistory, setViewingHistory] = useState<any | null>(null);
+  const [noteTagFilter, setNoteTagFilter] = useState("");
+  const [newTag, setNewTag] = useState("");
   const [weather, setWeather] = useState<string>("");
 
   useEffect(() => {
@@ -137,7 +139,7 @@ export default function Home() {
     if (!userId) return;
     const { data, error } = await supabase
       .from("notes")
-      .select("id, title, updated_at, canvas_data")
+      .select("id, title, updated_at, canvas_data, tags")
       .eq("user_id", userId)
       .order("updated_at", { ascending: false });
     if (!error && data) setNotes(data);
@@ -247,6 +249,14 @@ export default function Home() {
   const saveCurrentAsDraft = async () => {
     if (!userId) return;
     window.dispatchEvent(new CustomEvent("save-draft", { detail: { title: saveTitle.trim() || "Draft" } }));
+  };
+
+  const addTagToNote = async (noteId: string, tag: string) => {
+    const note = notes.find((n) => n.id === noteId);
+    if (!note || !tag.trim()) return;
+    const tags = Array.from(new Set([...(note.tags || []), tag.trim()]));
+    await supabase.from("notes").update({ tags }).eq("id", noteId);
+    loadNotesList();
   };
 
   const handleNewNote = async () => {
@@ -477,11 +487,19 @@ export default function Home() {
         <main className="flex-1 overflow-hidden relative">
           {space === "notes" && view === "notes" && (
             <div className="h-full overflow-auto p-6">
+              <div className="mb-4 flex items-center gap-2">
+                <input
+                  value={noteTagFilter}
+                  onChange={(e) => setNoteTagFilter(e.target.value)}
+                  placeholder="Filter by tag…"
+                  className="px-3 py-1.5 text-sm border rounded-lg bg-transparent w-48"
+                />
+              </div>
               {notes.length === 0 && (
                 <div className="text-center text-zinc-500 py-20">No saved notes yet. Create one from the canvas.</div>
               )}
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {notes.map((n) => (
+                {notes.filter((n) => !noteTagFilter || (n.tags || []).some((t) => t.toLowerCase().includes(noteTagFilter.toLowerCase()))).map((n) => (
                   <button
                     key={n.id}
                     onClick={() => {
@@ -499,6 +517,19 @@ export default function Home() {
                     <div className="p-3">
                       <div className="font-medium text-sm truncate">{n.title || "Untitled"}</div>
                       <div className="text-xs text-zinc-500 mt-1">{new Date(n.updated_at).toLocaleDateString()}</div>
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {(n.tags || []).map((t) => (
+                          <span key={t} className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">{t}</span>
+                        ))}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const tag = prompt("Add tag");
+                            if (tag) addTagToNote(n.id, tag);
+                          }}
+                          className="text-[10px] px-1.5 py-0.5 rounded border border-dashed text-zinc-400 hover:text-indigo-600"
+                        >+ tag</button>
+                      </div>
                     </div>
                   </button>
                 ))}
