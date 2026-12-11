@@ -95,6 +95,19 @@ export default function Home() {
     return () => window.removeEventListener("note-saved", onSaved);
   }, []);
 
+  // Remember the open note so a refresh returns to it
+  useEffect(() => {
+    if (!userId) return;
+    if (currentNoteId) {
+      localStorage.setItem(`notestuff:note:${userId}`, JSON.stringify({ id: currentNoteId, title: saveTitle }));
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("note") !== currentNoteId) {
+        url.searchParams.set("note", currentNoteId);
+        window.history.replaceState({}, "", url.toString());
+      }
+    }
+  }, [userId, currentNoteId, saveTitle]);
+
   useEffect(() => {
     if (isLoggedIn && userId) {
       setDisplayDate(new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }));
@@ -151,15 +164,20 @@ export default function Home() {
     if (!isLoggedIn || !userId) return;
     const params = new URLSearchParams(window.location.search);
     const noteId = params.get("note");
-    if (noteId) {
-      setCurrentNoteId(noteId);
+    const remembered = !noteId ? localStorage.getItem(`notestuff:note:${userId}`) : null;
+    const openId = noteId || (remembered ? JSON.parse(remembered).id : null);
+    if (openId) {
+      setCurrentNoteId(openId);
       setView("canvas");
       setSpace("notes");
-      supabase.from("notes").select("title").eq("id", noteId).maybeSingle().then(({ data }) => {
+      if (remembered && !noteId) {
+        try { setSaveTitle(JSON.parse(remembered).title || "Untitled Note"); } catch {}
+      }
+      supabase.from("notes").select("title").eq("id", openId).maybeSingle().then(({ data }) => {
         if (data?.title) setSaveTitle(data.title);
       });
       setTimeout(() => {
-        window.dispatchEvent(new CustomEvent("load-note", { detail: noteId }));
+        window.dispatchEvent(new CustomEvent("load-note", { detail: openId }));
       }, 300);
     }
   }, [isLoggedIn, userId]);
@@ -337,6 +355,10 @@ export default function Home() {
     setCurrentNoteId(null);
     setSaveTitle("Untitled Note");
     setHasUnsavedChanges(false);
+    if (userId) localStorage.removeItem(`notestuff:note:${userId}`);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("note");
+    window.history.replaceState({}, "", url.toString());
     setView("canvas");
     setSpace("notes");
     setMenuOpen(false);

@@ -447,6 +447,10 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
 
   useEffect(() => {
     onChange?.();
+    if (userId && objects.length > 0) {
+      const key = currentNoteId ? `notestuff:draft:${currentNoteId}` : `notestuff:draft:new:${userId}`;
+      try { localStorage.setItem(key, JSON.stringify(serializeCanvas(objects))); } catch {}
+    }
   }, [objects]);
 
   // Debounced auto-save so collaborators see changes in realtime.
@@ -690,12 +694,18 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     (async () => {
       const { data, error } = await supabase.from("notes").select("canvas_data, title").eq("id", currentNoteId).single();
       if (cancelled) return;
+      const draftKey = currentNoteId ? `notestuff:draft:${currentNoteId}` : null;
+      const draftRaw = draftKey ? localStorage.getItem(draftKey) : null;
       if (!error && data?.canvas_data) {
         const loaded = deserializeCanvas(data.canvas_data);
         if (loaded.length > 0) {
           setObjects(loaded);
           setSelectedId(null);
           transformerRef.current?.nodes([]);
+          loadedNoteId.current = currentNoteId;
+        } else if (draftRaw) {
+          const drafted = deserializeCanvas(JSON.parse(draftRaw));
+          if (drafted.length > 0) setObjects(drafted);
           loadedNoteId.current = currentNoteId;
         } else {
           loadedNoteId.current = currentNoteId;
@@ -833,6 +843,8 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       const id = (e as CustomEvent).detail;
       if (!id || id === currentNoteId) return; // already handled by prop effect
       const { data, error } = await supabase.from("notes").select("canvas_data").eq("id", id).single();
+      const draftKey = currentNoteId ? `notestuff:draft:${currentNoteId}` : null;
+      const draftRaw = draftKey ? localStorage.getItem(draftKey) : null;
       if (!error && data?.canvas_data) {
         const loaded = deserializeCanvas(data.canvas_data);
         if (loaded.length > 0) setObjects(loaded);
