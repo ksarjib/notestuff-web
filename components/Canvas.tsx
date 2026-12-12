@@ -446,12 +446,16 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     transformerRef.current?.nodes([]);
   };
 
+  const isDemoObjects = (objs: CanvasObject[]) =>
+    objs.length === 2 && objs[0]?.id === "demo-heading" && objs[1]?.id === "demo-body";
+
   useEffect(() => {
     onChange?.();
-    if (userId && objects.length > 0) {
-      const key = currentNoteId ? `notestuff:draft:${currentNoteId}` : `notestuff:draft:new:${userId}`;
-      try { localStorage.setItem(key, JSON.stringify(serializeCanvas(objects))); } catch {}
-    }
+    // Don't write the placeholder over a real draft
+    if (!userId || objects.length === 0 || isDemoObjects(objects)) return;
+    if (currentNoteId && loadedNoteId.current !== currentNoteId) return;
+    const key = currentNoteId ? `notestuff:draft:${currentNoteId}` : `notestuff:draft:new:${userId}`;
+    try { localStorage.setItem(key, JSON.stringify(serializeCanvas(objects))); } catch {}
   }, [objects]);
 
   useEffect(() => {
@@ -703,34 +707,8 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const yjsRef = useRef<YjsHandle | null>(null);
   const yjsReady = useRef(false);
 
-  // Yjs document for this note. Remote updates replace local objects.
-  useEffect(() => {
-    if (!currentNoteId || !userId) return;
-    const handle = openNoteDoc(currentNoteId, userId);
-    yjsRef.current = handle;
-    yjsReady.current = false;
-    const onChange = () => {
-      if (!yjsReady.current) return;
-      const next = readObjects(handle.objects);
-      if (next.length === 0) return;
-      applyingRemote.current = true;
-      setObjects(next);
-      setTimeout(() => { applyingRemote.current = false; }, 40);
-    };
-    handle.objects.observe(onChange);
-    return () => {
-      handle.objects.unobserve(onChange);
-      handle.destroy();
-      yjsRef.current = null;
-    };
-  }, [currentNoteId, userId]);
-
-  // Push local edits into Yjs (skipped when the change came from Yjs)
-  useEffect(() => {
-    if (!yjsRef.current || !yjsReady.current) return;
-    if (applyingRemote.current) return;
-    writeObjects(yjsRef.current.objects, objects);
-  }, [objects]);
+  // Yjs sync is paused: an empty doc was wiping the canvas on refresh.
+  // Live updates still go through the broadcast channel below.
 
   // Load note content whenever currentNoteId changes (handles both list clicks and share links)
   useEffect(() => {
@@ -740,18 +718,21 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       const { data, error } = await supabase.from("notes").select("canvas_data, title").eq("id", currentNoteId).single();
       if (cancelled) return;
       const draftKey = currentNoteId ? `notestuff:draft:${currentNoteId}` : null;
-      const draftRaw = draftKey ? localStorage.getItem(draftKey) : null;
-      const drafted = draftRaw ? deserializeCanvas(JSON.parse(draftRaw)) : [];
+      let drafted: CanvasObject[] = [];
+      try {
+        const raw = draftKey ? localStorage.getItem(draftKey) : null;
+        if (raw) drafted = deserializeCanvas(JSON.parse(raw));
+      } catch {}
       const loaded = !error && data?.canvas_data ? deserializeCanvas(data.canvas_data) : [];
-      // Prefer the local draft when it has more than the server (refresh must not drop new work)
-      const use = drafted.length >= loaded.length && drafted.length > 0 ? drafted : loaded;
+      const realDraft = drafted.filter((o) => o.id !== "demo-heading" && o.id !== "demo-body");
+      const realLoaded = loaded.filter((o) => o.id !== "demo-heading" && o.id !== "demo-body");
+      const use = realDraft.length >= realLoaded.length && realDraft.length > 0 ? realDraft : realLoaded;
       if (use.length > 0) {
         setObjects(use);
         setSelectedId(null);
         transformerRef.current?.nodes([]);
       }
       loadedNoteId.current = currentNoteId;
-      yjsReady.current = true;
       if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
     })();
     return () => { cancelled = true; };
@@ -831,8 +812,11 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       .on("broadcast", { event: "canvas" }, ({ payload }) => {
         if (!payload || payload.from === userId) return;
         if (payload.canvas_data) {
-          applyingRemote.current = true;
           const loaded = deserializeCanvas(payload.canvas_data);
+          const isDemo = loaded.length === 2 && loaded[0]?.id === "demo-heading";
+          if (isDemo || loaded.length === 0) return;
+          if (loaded.length < objectsRef.current.length) return;
+          applyingRemote.current = true;
           setObjects(loaded);
           setTimeout(() => { applyingRemote.current = false; }, 50);
         }
@@ -864,7 +848,8 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           const data = payload.new as { canvas_data?: any; title?: string };
           if (data?.canvas_data) {
             const loaded = deserializeCanvas(data.canvas_data);
-            if (loaded.length > 0) setObjects(loaded);
+            const isDemo = loaded.length === 2 && loaded[0]?.id === "demo-heading";
+            if (!isDemo && loaded.length >= objectsRef.current.length) setObjects(loaded);
           }
           if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
         }
