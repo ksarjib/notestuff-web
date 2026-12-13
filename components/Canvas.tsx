@@ -83,6 +83,9 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const [access, setAccess] = useState<"owner" | "read" | "write">("owner");
   const [shareAccess, setShareAccess] = useState<"read" | "write">("write");
   const canEdit = access === "owner" || access === "write";
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveError, setSaveError] = useState("");
+  const lastRemoteTs = useRef(0);
   const [messages, setMessages] = useState<{ id: string; from: string; text: string; time: string; image?: string | null }[]>([]);
   const [showTableDropdown, setShowTableDropdown] = useState(false);
   const [tableRows, setTableRows] = useState(3);
@@ -485,15 +488,25 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     if (isDemo) return;
     const timer = setTimeout(async () => {
       const clean = serializeCanvas(objectsRef.current);
+      const ts = Date.now();
+      setSaveStatus("saving");
       const { error: saveErr } = await supabase.from("notes").update({
         canvas_data: clean,
-        updated_at: new Date().toISOString(),
+        updated_at: new Date(ts).toISOString(),
       }).eq("id", currentNoteId);
-      if (saveErr) console.error("autosave", saveErr);
+      if (saveErr) {
+        console.error("autosave", saveErr);
+        setSaveStatus("error");
+        setSaveError(saveErr.message);
+      } else {
+        setSaveStatus("saved");
+        setSaveError("");
+        setTimeout(() => setSaveStatus((s) => s === "saved" ? "idle" : s), 2000);
+      }
       liveChannel.current?.send({
         type: "broadcast",
         event: "canvas",
-        payload: { canvas_data: clean, title, from: userId },
+        payload: { canvas_data: clean, title, from: userId, ts },
       });
     }, 600);
     return () => clearTimeout(timer);
@@ -726,7 +739,8 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       const loaded = !error && data?.canvas_data ? deserializeCanvas(data.canvas_data) : [];
       const realDraft = drafted.filter((o) => o.id !== "demo-heading" && o.id !== "demo-body");
       const realLoaded = loaded.filter((o) => o.id !== "demo-heading" && o.id !== "demo-body");
-      const use = realDraft.length >= realLoaded.length && realDraft.length > 0 ? realDraft : realLoaded;
+      // Server is the shared source of truth. Draft is only a fallback when the server is empty.
+      const use = realLoaded.length > 0 ? realLoaded : realDraft;
       if (use.length > 0) {
         setObjects(use);
         setSelectedId(null);
@@ -812,10 +826,12 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       .on("broadcast", { event: "canvas" }, ({ payload }) => {
         if (!payload || payload.from === userId) return;
         if (payload.canvas_data) {
+          const ts = payload.ts || 0;
+          if (ts && ts <= lastRemoteTs.current) return;
           const loaded = deserializeCanvas(payload.canvas_data);
           const isDemo = loaded.length === 2 && loaded[0]?.id === "demo-heading";
-          if (isDemo || loaded.length === 0) return;
-          if (loaded.length < objectsRef.current.length) return;
+          if (isDemo) return;
+          lastRemoteTs.current = ts || Date.now();
           applyingRemote.current = true;
           setObjects(loaded);
           setTimeout(() => { applyingRemote.current = false; }, 50);
@@ -849,7 +865,11 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           if (data?.canvas_data) {
             const loaded = deserializeCanvas(data.canvas_data);
             const isDemo = loaded.length === 2 && loaded[0]?.id === "demo-heading";
-            if (!isDemo && loaded.length >= objectsRef.current.length) setObjects(loaded);
+            if (!isDemo) {
+              applyingRemote.current = true;
+              setObjects(loaded);
+              setTimeout(() => { applyingRemote.current = false; }, 50);
+            }
           }
           if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
         }
@@ -1278,12 +1298,19 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         {!canEdit && (
           <div className="absolute top-2 left-2 z-10 bg-amber-100 text-amber-800 text-xs px-2 py-1 rounded-full">Read-only</div>
         )}
-        {viewers.length > 1 && (
-          <div className="absolute top-2 right-2 z-10 flex items-center gap-1 bg-white/90 dark:bg-zinc-900/90 border rounded-full px-2 py-1 text-xs shadow">
-            <span className="w-2 h-2 rounded-full bg-green-500" />
-            {viewers.length} viewing
-          </div>
-        )}
+        <div className="absolute top-2 right-2 z-10 flex items-center gap-2">
+          {saveStatus !== "idle" && (
+            <div className={`text-xs px-2 py-1 rounded-full border shadow ${saveStatus === "error" ? "bg-red-50 text-red-700" : saveStatus === "saving" ? "bg-zinc-50 text-zinc-500" : "bg-green-50 text-green-700"}`} title={saveError}>
+              {saveStatus === "saving" ? "Saving…" : saveStatus === "error" ? "Save failed" : "Saved"}
+            </div>
+          )}
+          {viewers.length > 1 && (
+            <div className="flex items-center gap-1 bg-white/90 dark:bg-zinc-900/90 border rounded-full px-2 py-1 text-xs shadow">
+              <span className="w-2 h-2 rounded-full bg-green-500" />
+              {viewers.length} viewing
+            </div>
+          )}
+        </div>
         <Stage
           ref={stageRef}
           width={size.width}
