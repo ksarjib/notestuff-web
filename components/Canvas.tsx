@@ -12,7 +12,7 @@ import { Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, E
 
 type Tool = "eraser" | "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
 
-type TableCell = { text: string };
+import {total, type Cell as TableCell, type Seed} from "../lib/templates";
 
 type CanvasObject =
   | { id: string; type: "rect"; x: number; y: number; width: number; height: number; fill: string }
@@ -32,6 +32,7 @@ type CanvasObject =
       rows: number;
       colWidths: number[];
       rowHeights: number[];
+      caption?:string;
       cells: TableCell[][];
     }
   | { id: string; type: "sticky"; x: number; y: number; width: number; height: number; title: string; body: string; fill: string };
@@ -52,7 +53,7 @@ function CanvasImage({ obj, common }: { obj: Extract<CanvasObject, { type: "imag
   return <KonvaImage {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} image={image} />;
 }
 
-export default function Canvas({ userId, currentNoteId, title, displayName, onSaved, leave }: { userId?: string | null; currentNoteId?: string | null; title?: string; displayName?: string; onSaved?: () => void; leave?: { current: (() => Promise<boolean>) | null } }) {
+export default function Canvas({ seed, userId, currentNoteId, title, displayName, onSaved, leave }: { seed?:Seed; userId?: string | null; currentNoteId?: string | null; title?: string; displayName?: string; onSaved?: () => void; leave?: { current: (() => Promise<boolean>) | null } }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
@@ -65,7 +66,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const [showShapes, setShowShapes] = useState(false);
 
   const [tool, setTool] = useState<Tool>("select");
-  const [objects, setObjects] = useState<CanvasObject[]>([]);
+  const [objects, setObjects] = useState<CanvasObject[]>(()=>seed??[]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [history, setHistory] = useState<CanvasObject[][]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -552,9 +553,9 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const [decision, ask] = useState<null | ((answer: "save" | "discard" | "stay") => void)>(null);
   const draftKey = "notestuff:draft:new:" + userId;
   const initialObjects = useRef(objects);
-  const restored = useRef(false);
+  const restored = useRef(!!seed);
   const [draftState, setDraftState] = useState("");
-  const dirty = !currentNoteId && (objects !== initialObjects.current || title !== "Untitled Note");
+  const dirty = !currentNoteId && (initialObjects.current.length > 0 || objects !== initialObjects.current || title !== "Untitled Note");
   useEffect(() => {
     if (currentNoteId || !userId || restored.current) return;
     restored.current = true;
@@ -626,7 +627,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         case "text": return { id: o.id, type: o.type, x: o.x, y: o.y, text: o.text, fontSize: o.fontSize, fill: o.fill, fontStyle: o.fontStyle, fontWeight: o.fontWeight };
         case "image": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, src: o.src };
         case "sticky": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, title: o.title, body: o.body, fill: o.fill };
-        case "table": return { id: o.id, type: o.type, x: o.x, y: o.y, cols: o.cols, rows: o.rows, colWidths: o.colWidths, rowHeights: o.rowHeights, cells: o.cells };
+        case "table": return { id: o.id, type: o.type, x: o.x, y: o.y, cols: o.cols, rows: o.rows, colWidths: o.colWidths, rowHeights: o.rowHeights, cells: o.cells, ...(o.caption?{caption:o.caption}:{}) };
         default: return o;
       }
     });
@@ -947,7 +948,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       prev.map((o) => {
         if (o.id === editingCell.tableId && o.type === "table") {
           const newCells = o.cells.map((r, ri) =>
-            r.map((c, ci) => (ri === editingCell.row && ci === editingCell.col ? { text: editingValue } : c))
+            r.map((c, ci) => (ri === editingCell.row && ci === editingCell.col ? { ...c, text: editingValue } : c))
           );
           return { ...o, cells: newCells };
         }
@@ -959,7 +960,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
 
   const deleteHighlightedRow = (tableId: string, index: number) => {
     updateTable(tableId, (t) => {
-      if (t.rows <= 1) return t;
+      if (t.rows <= 1 || (index===0 && t.cells[0].some(c=>c.sum||c.checkbox))) return t;
       return {
         ...t,
         rows: t.rows - 1,
@@ -988,6 +989,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const insertRowAt = (tableId: string, index: number, before: boolean) => {
     const at = before ? index : index + 1;
     updateTable(tableId, (t) => {
+      if(at===0 && t.cells[0].some(c=>c.sum||c.checkbox)) return t;
       const newCells = [...t.cells];
       newCells.splice(at, 0, Array.from({ length: t.cols }, () => ({ text: "" })));
       const newHeights = [...t.rowHeights];
@@ -1014,6 +1016,14 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
 
   const updateTable = (tableId: string, updater: (t: Extract<CanvasObject, { type: "table" }>) => Extract<CanvasObject, { type: "table" }>) => {
     setObjects((prev) => prev.map((o) => (o.id === tableId && o.type === "table" ? updater(o) : o)));
+  };
+
+  const activateCell = (t:Extract<CanvasObject,{type:"table"}>,r:number,c:number,x:number,y:number) => {
+    if(!canEdit || tool!=="select") return;
+    if(r>0 && t.cells[0][c].checkbox){
+      updateTable(t.id,table=>({...table,cells:table.cells.map((row,i)=>i!==r?row:row.map((cell,j)=>
+        j===c?{...cell,text:cell.text==="✓"?"":"✓"}:cell))}));
+    } else startCellEdit(t.id,r,c,t.cells[r][c].text,x,y);
   };
 
   const addRow = (tableId: string) => {
@@ -1163,8 +1173,15 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           </button>
         </div>
 
-        {selectedTable && (
+        {canEdit && selectedTable && (
           <div className="flex items-center gap-1 ml-2 pl-2 border-l border-zinc-200 dark:border-zinc-700">
+            <select aria-label="Toggle column total" className="max-w-36 text-xs p-1 bg-transparent" value="" onChange={e=>{
+              const col=Number(e.target.value);
+              updateTable(selectedTable.id,t=>({...t,cells:t.cells.map((row,i)=>i?row:row.map((c,j)=>j===col?{...c,sum:!c.sum}:c))}));
+            }}>
+              <option disabled value="">Σ Column totals</option>
+              {selectedTable.cells[0]?.map((c,i)=>!c.checkbox && <option key={i} value={i}>{c.sum?"Remove":"Sum"} {c.text||"Column "+(i+1)}</option>)}
+            </select>
             <button onClick={() => addRow(selectedTable.id)} className="px-2 py-1 text-xs rounded-md bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800">+ Row</button>
             <button onClick={() => removeRow(selectedTable.id)} className="px-2 py-1 text-xs rounded-md bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800">− Row</button>
             <button onClick={() => addCol(selectedTable.id)} className="px-2 py-1 text-xs rounded-md bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800">+ Col</button>
@@ -1262,7 +1279,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           width={Math.max(size.width,...visible.map(o=>o.type==="table" ? o.x+o.colWidths.reduce((a,b)=>a+b,0)+8 : 0))}
           height={Math.max(size.height, ...frames.map(frame=>frame.y+frame.height+8), ...visible.map(o => "points" in o ?
             o.points.reduce((max, v, i) => i % 2 ? Math.max(max, v + 16) : max, 0)
-            : o.y + (o.type==="table" ? o.rowHeights.reduce((a,b)=>a+b,0)+8 : o.type==="text" ? o.fontSize*o.text.split("\n").length+32 : "height" in o ? o.height : "radius" in o ? o.radius : 60)))}
+            : o.y + (o.type==="table" ? o.rowHeights.reduce((a,b)=>a+b,0)+52 : o.type==="text" ? o.fontSize*o.text.split("\n").length+32 : "height" in o ? o.height : "radius" in o ? o.radius : 60)))}
           onDragEnd={e => {
             if (!canEdit || tool !== "select" || !e.target.id()) return;
             const id = e.target.id();
@@ -1334,6 +1351,13 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
 
                 return (
                   <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={canEdit && tool === "select" && !resizing} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
+                    {obj.caption && <Text text={obj.caption} y={-23} fontSize={15} fontStyle="bold" fill="#334155" width={xAcc} wrap="none" ellipsis/>}
+                    {obj.cells[0]?.some(c=>c.sum) && obj.cells[0].map((cell,ci)=>
+                      <Group key={"total"+ci} x={colXs[ci]} y={yAcc} listening={false}>
+                        <Rect width={obj.colWidths[ci]} height={36} fill="#eef2ff" stroke="#c7d2fe"/>
+                        <Text x={5} y={10} width={obj.colWidths[ci]-10} fontSize={14} fontStyle="bold" fill="#3730a3"
+                          text={cell.sum?"Σ "+total(obj.cells,ci):ci===0?"Total":""}/>
+                      </Group>)}
                     {obj.cells.map((row, ri) =>
                       row.map((cell, ci) => {
                         const isHeader = ri === 0;
@@ -1349,17 +1373,17 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
                               stroke={isHeader ? "#374151" : "#d1d5db"}
                               strokeWidth={isHeader ? 1.5 : 1}
                               fill={rowHighlighted || colHighlighted ? "#dbeafe" : isHeader ? "#f3f4f6" : "white"}
-                              onClick={() => tool==="select" && startCellEdit(obj.id, ri, ci, cell.text, obj.x + colXs[ci], obj.y + rowYs[ri])}
-                              onTap={() => tool==="select" && startCellEdit(obj.id, ri, ci, cell.text, obj.x + colXs[ci], obj.y + rowYs[ri])}
+                              onClick={() => activateCell(obj, ri, ci, obj.x + colXs[ci], obj.y + rowYs[ri])}
+                              onTap={() => activateCell(obj, ri, ci, obj.x + colXs[ci], obj.y + rowYs[ri])}
                             />
                             <Text
                               x={colXs[ci] + 6}
                               y={rowYs[ri] + (isHeader ? 8 : 10)}
-                              listening={false} text={cell.text}
+                              listening={false} text={ri>0 && obj.cells[0][ci].checkbox ? (cell.text==="✓"?"☑":"☐") : cell.text}
                               fontSize={14}
                               fontStyle={isHeader ? "bold" : "normal"}
                               fill="#111827"
-                              width={obj.colWidths[ci] - 12}
+                              height={obj.rowHeights[ri]-10} ellipsis width={obj.colWidths[ci] - 12}
                             />
                           </Group>
                         );
@@ -1384,7 +1408,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
                           <Rect
                             key={`col-sel-${ci}`}
                             x={colXs[ci]}
-                            y={-12}
+                            y={obj.caption?-38:-12}
                             width={w}
                             height={12}
                             fill={highlightedCol === ci ? "#3b82f6" : "#e5e7eb"}
