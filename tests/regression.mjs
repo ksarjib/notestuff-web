@@ -9,7 +9,7 @@ const checks = [
   ["editable note name", page.includes('aria-label="Note name"')],
   ["three spaces", page.includes('"notes"') && page.includes('"myday"') && page.includes('"social"')],
   ["no phone chrome", !page.includes("9:41") && !page.includes("🔋")],
-  ["only cool/love/dark themes", page.includes('"cool"') && page.includes('"love"') && page.includes('"dark"') && !page.includes('name: "Stamp"')],
+  ["independent postcard designs", page.includes("<Studio") && page.includes("setPostcardTemplate(patch.template)")],
   ["share confirmation", page.includes("Share to Social?")],
   ["past days", page.includes("Past days")],
   ["select is default tool", canvas.includes('useState<Tool>("select"')],
