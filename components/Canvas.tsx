@@ -5,7 +5,8 @@ import { Stage, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image 
 import Konva from "konva";
 import useImage from "use-image";
 import { supabase } from "@/lib/supabase";
-import { openNoteDoc, writeObjects, readObjects, type YjsHandle } from "@/lib/yjsSync";
+import { useCanvasSync } from "@/lib/useCanvasSync";
+import { useNoteChat } from "@/lib/useNoteChat";
 import { Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
 
 type Tool = "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
@@ -82,11 +83,19 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const [chatOpen, setChatOpen] = useState(true);
   const [access, setAccess] = useState<"owner" | "read" | "write">("owner");
   const [shareAccess, setShareAccess] = useState<"read" | "write">("write");
-  const canEdit = access === "owner" || access === "write";
+  const [authorized, setAuthorized] = useState(false);
+  const [ready, setReady] = useState(false);
+  const writable = access !== "read";
+  const canEdit = !currentNoteId || (authorized && ready && writable);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveError, setSaveError] = useState("");
-  const lastRemoteTs = useRef(0);
-  const [messages, setMessages] = useState<{ id: string; from: string; text: string; time: string; image?: string | null }[]>([]);
+  const sharedId = authorized ? currentNoteId : null;
+  const { messages, setMessages, post, chatError } = useNoteChat(sharedId);
+  const chatList = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = chatList.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [messages.length, chatOpen]);
   const [showTableDropdown, setShowTableDropdown] = useState(false);
   const [tableRows, setTableRows] = useState(3);
   const [tableCols, setTableCols] = useState(3);
@@ -455,7 +464,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   useEffect(() => {
     onChange?.();
     // Don't write the placeholder over a real draft
-    if (!userId || objects.length === 0 || isDemoObjects(objects)) return;
+    if (!userId || isDemoObjects(objects)) return;
     if (currentNoteId && loadedNoteId.current !== currentNoteId) return;
     const key = currentNoteId ? `notestuff:draft:${currentNoteId}` : `notestuff:draft:new:${userId}`;
     try { localStorage.setItem(key, JSON.stringify(serializeCanvas(objects))); } catch {}
@@ -463,54 +472,16 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
 
   useEffect(() => {
     const saveDraft = () => {
+      if (currentNoteId && !ready) return;
       if (!userId) return;
       const key = currentNoteId ? `notestuff:draft:${currentNoteId}` : `notestuff:draft:new:${userId}`;
       try { localStorage.setItem(key, JSON.stringify(serializeCanvas(objectsRef.current))); } catch {}
     };
     window.addEventListener("beforeunload", saveDraft);
     return () => window.removeEventListener("beforeunload", saveDraft);
-  }, [userId, currentNoteId]);
+  }, [userId, currentNoteId, ready]);
 
-  // Debounced auto-save so collaborators see changes in realtime.
-  // Only after this note has finished loading, so we never overwrite a saved note with placeholders.
   const loadedNoteId = useRef<string | null>(null);
-  useEffect(() => {
-    loadedNoteId.current = null;
-  }, [currentNoteId]);
-
-  useEffect(() => {
-    if (!currentNoteId || !userId || !canEdit) return;
-    if (loadedNoteId.current !== currentNoteId) return;
-    if (applyingRemote.current) return;
-    const current = objectsRef.current;
-    // Don't persist the empty demo placeholder over a real note
-    const isDemo = current.length === 2 && current[0]?.id === "demo-heading" && current[1]?.id === "demo-body";
-    if (isDemo) return;
-    const timer = setTimeout(async () => {
-      const clean = serializeCanvas(objectsRef.current);
-      const ts = Date.now();
-      setSaveStatus("saving");
-      const { error: saveErr } = await supabase.from("notes").update({
-        canvas_data: clean,
-        updated_at: new Date(ts).toISOString(),
-      }).eq("id", currentNoteId);
-      if (saveErr) {
-        console.error("autosave", saveErr);
-        setSaveStatus("error");
-        setSaveError(saveErr.message);
-      } else {
-        setSaveStatus("saved");
-        setSaveError("");
-        setTimeout(() => setSaveStatus((s) => s === "saved" ? "idle" : s), 2000);
-      }
-      liveChannel.current?.send({
-        type: "broadcast",
-        event: "canvas",
-        payload: { canvas_data: clean, title, from: userId, ts },
-      });
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [objects, currentNoteId, userId, canEdit]);
 
   useEffect(() => {
     const close = () => {
@@ -561,6 +532,19 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     return arr.filter((o) => o && typeof o.id === "string" && typeof o.type === "string");
   };
 
+  const sync = useCanvasSync(sharedId, objects, writable, serializeCanvas, deserializeCanvas,
+    items => {
+      loadedNoteId.current = currentNoteId ?? null;
+      setReady(true);
+      setObjects(items);
+      setSelectedId(null);
+      setHistory([]);
+      setHistoryIndex(-1);
+      transformerRef.current?.nodes([]);
+    },
+    (state, reason) => { setSaveStatus(state); setSaveError(reason ?? ""); }
+  );
+
   const performSave = async (asNew: boolean) => {
     if (!userId) return;
     setShowSaveModal(false);
@@ -574,9 +558,9 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     let error;
     let savedId = currentNoteId;
     if (!asNew && currentNoteId) {
-      const res = await supabase.from("notes").update(payload).eq("id", currentNoteId).select("id").single();
-      error = res.error;
-      if (res.data) savedId = res.data.id;
+      if (!canEdit || !sync.current) return;
+      try { await sync.current.save(payload.title); }
+      catch (err) { alert(String(err)); return; }
     } else {
       const res = await supabase.from("notes").insert(payload).select("id").single();
       error = res.error;
@@ -682,13 +666,13 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const sendChat = async () => {
     const text = chatInput.trim();
     if (!text || !currentNoteId || !userId) return;
-    setChatInput("");
-    await supabase.from("note_messages").insert({
+    const sent = await post({
       note_id: currentNoteId,
       user_id: userId,
       author_name: displayName || "Someone",
       text,
     });
+    if (sent) setChatInput(value => value.trim() === text ? "" : value);
   };
 
   const sendChatImage = async (file: File) => {
@@ -705,7 +689,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         reader.readAsDataURL(file);
       });
     }
-    await supabase.from("note_messages").insert({
+    await post({
       note_id: currentNoteId,
       user_id: userId,
       author_name: displayName || "Someone",
@@ -717,40 +701,6 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const objectsRef = useRef(objects);
   useEffect(() => { objectsRef.current = objects; }, [objects]);
 
-  const yjsRef = useRef<YjsHandle | null>(null);
-  const yjsReady = useRef(false);
-
-  // Yjs sync is paused: an empty doc was wiping the canvas on refresh.
-  // Live updates still go through the broadcast channel below.
-
-  // Load note content whenever currentNoteId changes (handles both list clicks and share links)
-  useEffect(() => {
-    if (!currentNoteId) return;
-    let cancelled = false;
-    (async () => {
-      const { data, error } = await supabase.from("notes").select("canvas_data, title").eq("id", currentNoteId).single();
-      if (cancelled) return;
-      const draftKey = currentNoteId ? `notestuff:draft:${currentNoteId}` : null;
-      let drafted: CanvasObject[] = [];
-      try {
-        const raw = draftKey ? localStorage.getItem(draftKey) : null;
-        if (raw) drafted = deserializeCanvas(JSON.parse(raw));
-      } catch {}
-      const loaded = !error && data?.canvas_data ? deserializeCanvas(data.canvas_data) : [];
-      const realDraft = drafted.filter((o) => o.id !== "demo-heading" && o.id !== "demo-body");
-      const realLoaded = loaded.filter((o) => o.id !== "demo-heading" && o.id !== "demo-body");
-      // Server is the shared source of truth. Draft is only a fallback when the server is empty.
-      const use = realLoaded.length > 0 ? realLoaded : realDraft;
-      if (use.length > 0) {
-        setObjects(use);
-        setSelectedId(null);
-        transformerRef.current?.nodes([]);
-      }
-      loadedNoteId.current = currentNoteId;
-      if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
-    })();
-    return () => { cancelled = true; };
-  }, [currentNoteId]);
 
   // Resolve access (owner / read / write) and register collaborator from share link
   useEffect(() => {
@@ -761,122 +711,31 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       if (cancelled) return;
       if (note?.user_id === userId) {
         setAccess("owner");
+        setAuthorized(true);
         return;
       }
       const params = new URLSearchParams(window.location.search);
       const requested = params.get("access") === "write" ? "write" : "read";
       const { data: existing } = await supabase.from("note_collaborators").select("access").eq("note_id", currentNoteId).eq("user_id", userId).maybeSingle();
+      if (cancelled) return;
       if (existing?.access) {
         setAccess(existing.access === "write" ? "write" : "read");
       } else {
-        await supabase.from("note_collaborators").insert({
+        const { error } = await supabase.from("note_collaborators").insert({
           note_id: currentNoteId,
           user_id: userId,
           access: requested,
         });
+        if (cancelled) return;
+        if (error) { setSaveStatus("error"); setSaveError(error.message); return; }
         setAccess(requested);
       }
+      setAuthorized(true);
     })();
     return () => { cancelled = true; };
   }, [currentNoteId, userId]);
 
-  // Realtime chat
-  useEffect(() => {
-    if (!currentNoteId) return;
-    let cancelled = false;
-    (async () => {
-      const { data } = await supabase.from("note_messages").select("*").eq("note_id", currentNoteId).order("created_at");
-      if (!cancelled && data) {
-        setMessages(data.map((m: any) => ({
-          id: m.id,
-          from: m.author_name || "Someone",
-          text: m.text,
-          image: m.image_url || null,
-          time: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        })));
-      }
-    })();
-    const channel = supabase
-      .channel(`chat:${currentNoteId}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "note_messages", filter: `note_id=eq.${currentNoteId}` }, (payload) => {
-        const m = payload.new as any;
-        setMessages((prev) => {
-          if (prev.some((x) => x.id === m.id)) return prev;
-          return [...prev, {
-            id: m.id,
-            from: m.author_name || "Someone",
-            text: m.text,
-            image: m.image_url || null,
-            time: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          }];
-        });
-      })
-      .subscribe();
-    return () => { cancelled = true; supabase.removeChannel(channel); };
-  }, [currentNoteId]);
 
-  // One subscribed channel for live canvas sync. Everyone on the note sees the same objects and positions.
-  const liveChannel = useRef<ReturnType<typeof supabase.channel> | null>(null);
-  const applyingRemote = useRef(false);
-  useEffect(() => {
-    if (!currentNoteId) return;
-    const channel = supabase.channel(`live:${currentNoteId}`, { config: { broadcast: { self: false } } });
-    liveChannel.current = channel;
-    channel
-      .on("broadcast", { event: "canvas" }, ({ payload }) => {
-        if (!payload || payload.from === userId) return;
-        if (payload.canvas_data) {
-          const ts = payload.ts || 0;
-          if (ts && ts <= lastRemoteTs.current) return;
-          const loaded = deserializeCanvas(payload.canvas_data);
-          const isDemo = loaded.length === 2 && loaded[0]?.id === "demo-heading";
-          if (isDemo) return;
-          lastRemoteTs.current = ts || Date.now();
-          applyingRemote.current = true;
-          setObjects(loaded);
-          setTimeout(() => { applyingRemote.current = false; }, 50);
-        }
-        if (payload.title) window.dispatchEvent(new CustomEvent("note-title", { detail: payload.title }));
-      })
-      .on("broadcast", { event: "request" }, ({ payload }) => {
-        if (payload?.from === userId) return;
-        const clean = serializeCanvas(objectsRef.current);
-        if (clean.length === 0) return;
-        channel.send({ type: "broadcast", event: "canvas", payload: { canvas_data: clean, title, from: userId } });
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          channel.send({ type: "broadcast", event: "request", payload: { from: userId } });
-        }
-      });
-    return () => { liveChannel.current = null; supabase.removeChannel(channel); };
-  }, [currentNoteId, userId]);
-
-  // Realtime: reload canvas when someone else saves this note
-  useEffect(() => {
-    if (!currentNoteId) return;
-    const channel = supabase
-      .channel(`note:${currentNoteId}`)
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "notes", filter: `id=eq.${currentNoteId}` },
-        (payload) => {
-          const data = payload.new as { canvas_data?: any; title?: string };
-          if (data?.canvas_data) {
-            const loaded = deserializeCanvas(data.canvas_data);
-            const isDemo = loaded.length === 2 && loaded[0]?.id === "demo-heading";
-            if (!isDemo) {
-              applyingRemote.current = true;
-              setObjects(loaded);
-              setTimeout(() => { applyingRemote.current = false; }, 50);
-            }
-          }
-          if (data?.title) window.dispatchEvent(new CustomEvent("note-title", { detail: data.title }));
-        }
-      )
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
-  }, [currentNoteId]);
 
   // Presence: track who is viewing
   const [viewers, setViewers] = useState<string[]>([]);
@@ -901,17 +760,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   }, [currentNoteId, userId]);
 
   useEffect(() => {
-    const onLoad = async (e: Event) => {
-      const id = (e as CustomEvent).detail;
-      if (!id || id === currentNoteId) return; // already handled by prop effect
-      const { data, error } = await supabase.from("notes").select("canvas_data").eq("id", id).single();
-      const draftKey = currentNoteId ? `notestuff:draft:${currentNoteId}` : null;
-      const draftRaw = draftKey ? localStorage.getItem(draftKey) : null;
-      if (!error && data?.canvas_data) {
-        const loaded = deserializeCanvas(data.canvas_data);
-        if (loaded.length > 0) setObjects(loaded);
-      }
-    };
+
     const onNew = () => {
       setObjects([
         { id: "demo-heading", type: "text", x: 40, y: 30, text: "My Note Title", fontSize: 36, fill: "#111827", fontWeight: "bold" },
@@ -949,12 +798,12 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       else await supabase.from("notes").insert(payload);
       onSaved?.();
     };
-    window.addEventListener("load-note", onLoad);
+
     window.addEventListener("new-note", onNew);
     window.addEventListener("save-draft", onSaveDraft);
     window.addEventListener("check-and-draft", onCheckAndDraft);
     return () => {
-      window.removeEventListener("load-note", onLoad);
+
       window.removeEventListener("new-note", onNew);
       window.removeEventListener("save-draft", onSaveDraft);
       window.removeEventListener("check-and-draft", onCheckAndDraft);
@@ -1527,7 +1376,8 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           </button>
           {chatOpen && (
             <div className="px-4 pb-3">
-              <div className="h-32 overflow-y-auto border rounded-lg p-2 mb-2 text-sm space-y-1 bg-zinc-50 dark:bg-zinc-950">
+              {chatError && <div role="alert" className="text-sm text-red-600">{chatError}</div>}
+              <div ref={chatList} className="h-32 overflow-y-auto border rounded-lg p-2 mb-2 text-sm space-y-1 bg-zinc-50 dark:bg-zinc-950">
                 {messages.length === 0 && <div className="text-zinc-400 text-center py-4">No messages yet. Say hi!</div>}
                 {messages.map((m) => (
                   <div key={m.id} className="flex gap-2">
@@ -1544,7 +1394,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
                 <input
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && sendChat()}
+                  onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && sendChat()}
                   placeholder="Type a message…"
                   className="flex-1 px-3 py-1.5 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />

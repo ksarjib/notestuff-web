@@ -16,7 +16,7 @@ const checks = [
   ["context menu", canvas.includes("Bring to front") || canvas.includes("bringToFront") || canvas.includes("Bring to Front")],
   ["undo/redo", canvas.includes("const undo") && canvas.includes("const redo")],
   ["share access", canvas.includes("Read-only") && canvas.includes("Can edit")],
-  ["realtime chat", canvas.includes("note_messages")],
+  ["realtime chat", canvas.includes("useNoteChat")],
   ["auto-save", canvas.includes("loadedNoteId")],
 ];
 

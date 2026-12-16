@@ -671,6 +671,7 @@ export default function Home() {
 
           {space === "notes" && view === "canvas" && (
             <Canvas
+              key={JSON.stringify([userId, currentNoteId])}
               userId={userId}
               currentNoteId={currentNoteId}
               title={saveTitle}
