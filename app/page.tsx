@@ -4,6 +4,8 @@ import Discussion from "@/components/Discussion";
 import { decode } from "@/lib/thread";
 import Postcard from "@/components/Postcard";
 import { groupPosts } from "@/lib/groupPosts";
+import type { Seed } from "@/lib/templates";
+import TemplatePicker from "@/components/TemplatePicker";
 import Notebook from "@/components/Notebook";
 import { useState, useEffect, useRef } from "react";
 import Canvas from "@/components/Canvas";
@@ -34,6 +36,9 @@ export default function Home() {
   const [currentNoteId, setCurrentNoteId] = useState<string | null>(null);
   const [saveTitle, setSaveTitle] = useState("Untitled Note");
   const leave = useRef<(() => Promise<boolean>) | null>(null);
+  const [creatingFolder,pickTemplate]=useState<string|null>(null);
+  const [seed,setSeed]=useState<Seed>();
+  useEffect(()=>{if(seed) setSeed(undefined)},[seed]);
   const [editorVersion, resetEditor] = useState(0);
   const [resolved, setResolved] = useState(false);
   const [targetFolder,setTargetFolder] = useState("");
@@ -398,11 +403,20 @@ export default function Home() {
     loadNotesList();
   };
 
-  const handleNewNote = async () => {
+  const handleNewNote = async (title:string, items:Seed) => {
+    const folder=creatingFolder || "";
+    try {
+      if (localStorage.getItem("notestuff:draft:new:"+userId)) {
+        if (!confirm("An unsaved draft is on this device. Replace it with a new note? Cancel to keep the draft.")) return;
+        localStorage.removeItem("notestuff:draft:new:"+userId);
+      }
+    } catch { /* The editor also works without device storage. */ }
+    pickTemplate(null);
     if (leave.current && !(await leave.current())) return;
     resetEditor(v=>v+1);
     setCurrentNoteId(null);
-    setSaveTitle("Untitled Note");
+    setSaveTitle(title);
+    setSeed(items);
 
     if (userId) localStorage.removeItem(`notestuff:note:${userId}`);
     const url = new URL(window.location.href);
@@ -411,7 +425,7 @@ export default function Home() {
     setView("canvas");
     setSpace("notes");
     setMenuOpen(false);
-    setTargetFolder("");
+    setTargetFolder(folder);
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -651,14 +665,15 @@ export default function Home() {
 
         {/* Content area */}
         <main className="flex-1 min-h-0 overflow-hidden relative">
+          {creatingFolder!==null && <TemplatePicker close={()=>pickTemplate(null)} create={handleNewNote}/>}
           {space === "notes" && view === "notes" && (
             <Notebook notes={notes} loading={notesLoading} tag={addTagToNote}
-              create={async folder=>{await handleNewNote();setTargetFolder(folder);}}
+              create={async folder=>pickTemplate(folder)}
               open={n=>{setCurrentNoteId(n.id);setSaveTitle(n.title || "Untitled");setView("canvas");setTargetFolder("");}}/>
           )}
 
           {resolved && space === "notes" && view === "canvas" && (
-            <Canvas
+            <Canvas seed={seed}
               key={JSON.stringify([userId, currentNoteId, editorVersion])}
               userId={userId}
               currentNoteId={currentNoteId}
