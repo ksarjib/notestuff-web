@@ -1,3 +1,4 @@
+import {useBack} from "../lib/useBack";
 import {useState} from "react";
 import {ChevronRight,FolderOpen,FileText,ListChecks,Table2,Wallet,Users,CalendarDays} from "lucide-react";
 import {categories,category,type Category,type Summary} from "../lib/noteKinds";
@@ -16,9 +17,10 @@ export function TypeChip({kind}:{kind:Category}){
 export default function NoteTree({notes,active,current,browse,open}:{notes:Summary[];active:boolean;current:string|null; browse:(kind:Category|null)=>void;open:(note:Summary)=>void}){
  const [expanded,toggle]=useState(false);
  const [branch,expand]=useState<Category|null>(null);
+ useBack(!!branch&&expanded,()=>expand(null),0);
  return <div>
   <div className={"flex items-center rounded-xl "+(active?"bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200":"hover:bg-zinc-100 dark:hover:bg-zinc-800")}>
-   <button className="flex flex-1 items-center gap-3 px-3 py-3 font-medium" onClick={()=>{toggle(true);browse(null)}}><FolderOpen size={18}/>My Notes</button>
+   <button className="flex flex-1 items-center gap-3 px-3 py-3 font-medium" onClick={()=>{toggle(true);expand(null);browse(null)}}><FolderOpen size={18}/>My Notes</button>
    <button aria-label="Expand My Notes" aria-expanded={expanded} className="p-3" onClick={()=>toggle(!expanded)}><ChevronRight size={16} className={expanded?"rotate-90":""}/></button>
   </div>
   {expanded&&<div className="ml-3 pl-2 border-l border-slate-200 dark:border-zinc-700 my-2 text-sm">
@@ -32,7 +34,7 @@ export default function NoteTree({notes,active,current,browse,open}:{notes:Summa
      </button>
      {shown&&<div className="ml-6 border-l border-slate-200 dark:border-zinc-700 pl-2 pb-2">
       {!rows.length&&<p className="text-xs opacity-60 py-2">No notes yet</p>}
-      {rows.map(n=><button key={n.id} onClick={()=>open(n)} title={n.title} className={"block w-full text-left truncate p-1.5 rounded-md text-xs hover:bg-indigo-50 dark:hover:bg-zinc-800 "+(current===n.id?"font-bold text-indigo-500":"")}>{n.title||"Untitled"}</button>)}
+      {rows.map(n=><button key={n.id} onClick={()=>{expand(null);open(n)}} title={n.title} className={"block w-full text-left truncate p-1.5 rounded-md text-xs hover:bg-indigo-50 dark:hover:bg-zinc-800 "+(current===n.id?"font-bold text-indigo-500":"")}>{n.title||"Untitled"}</button>)}
      </div>}
     </div>
    })}
