@@ -29,6 +29,7 @@ export function useCanvasSync<T extends { id: string; type: string }>(
     let room = "";
     let provisioning = false;
     let timer: ReturnType<typeof setTimeout>;
+    let checkpoint: ReturnType<typeof setTimeout> | undefined;
     let queue = Promise.resolve();
     let pending = false;
     let lastTitle: string | undefined;
@@ -132,15 +133,26 @@ export function useCanvasSync<T extends { id: string; type: string }>(
         dirty = true;
         status("saving");
         clearTimeout(timer);
-        timer = setTimeout(() => void enqueue(() => write()), 120);
+        const commit = () => {
+          clearTimeout(timer);
+          clearTimeout(checkpoint);
+          checkpoint = undefined;
+          void enqueue(() => write());
+        };
+        timer = setTimeout(commit, 350);
+        checkpoint ??= setTimeout(commit, 2000);
       },
       save(title) { return enqueue(() => write(title)); },
     };
     const flush = () => { if (dirty) void enqueue(() => write()); };
+    const background = () => { if (document.hidden) flush(); };
+    document.addEventListener("visibilitychange", background);
     window.addEventListener("pagehide", flush);
     return () => {
       closed = true;
       clearTimeout(timer);
+      clearTimeout(checkpoint);
+      document.removeEventListener("visibilitychange", background);
       window.removeEventListener("pagehide", flush);
       flush();
       watcher.close();

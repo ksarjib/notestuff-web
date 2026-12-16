@@ -40,7 +40,7 @@ function CanvasImage({ obj, common }: { obj: Extract<CanvasObject, { type: "imag
   return <KonvaImage {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} image={image} />;
 }
 
-export default function Canvas({ userId, currentNoteId, title, displayName, onSaved, onChange }: { userId?: string | null; currentNoteId?: string | null; title?: string; displayName?: string; onSaved?: () => void; onChange?: () => void }) {
+export default function Canvas({ userId, currentNoteId, title, displayName, onSaved, leave }: { userId?: string | null; currentNoteId?: string | null; title?: string; displayName?: string; onSaved?: () => void; leave?: { current: (() => Promise<boolean>) | null } }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
@@ -470,28 +470,45 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     transformerRef.current?.nodes([]);
   };
 
-  const isDemoObjects = (objs: CanvasObject[]) =>
-    objs.length === 2 && objs[0]?.id === "demo-heading" && objs[1]?.id === "demo-body";
+  const draftKey = "notestuff:draft:new:" + userId;
+  const initialObjects = useRef(objects);
+  const restored = useRef(false);
+  const [draftState, setDraftState] = useState("");
+  const dirty = !currentNoteId && (objects !== initialObjects.current || title !== "Untitled Note");
+  useEffect(() => {
+    if (currentNoteId || !userId || restored.current) return;
+    restored.current = true;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (!raw) return;
+      const draft = JSON.parse(raw);
+      const data = Array.isArray(draft) ? draft : draft.items;
+      if (!Array.isArray(data)) return;
+      setObjects(deserializeCanvas(data));
+      window.dispatchEvent(new CustomEvent("note-title", {detail:draft.title || "Untitled Note"}));
+      setDraftState("Draft restored");
+    } catch { setDraftState("Draft unavailable"); }
+  }, [currentNoteId,userId]);
 
   useEffect(() => {
-    onChange?.();
-    // Don't write the placeholder over a real draft
-    if (!userId || isDemoObjects(objects)) return;
-    if (currentNoteId && loadedNoteId.current !== currentNoteId) return;
-    const key = currentNoteId ? `notestuff:draft:${currentNoteId}` : `notestuff:draft:new:${userId}`;
-    try { localStorage.setItem(key, JSON.stringify(serializeCanvas(objects))); } catch {}
-  }, [objects]);
-
-  useEffect(() => {
-    const saveDraft = () => {
-      if (currentNoteId && !ready) return;
-      if (!userId) return;
-      const key = currentNoteId ? `notestuff:draft:${currentNoteId}` : `notestuff:draft:new:${userId}`;
-      try { localStorage.setItem(key, JSON.stringify(serializeCanvas(objectsRef.current))); } catch {}
+    if (!userId || !dirty) return;
+    const persist = () => {
+      try {
+        localStorage.setItem(draftKey, JSON.stringify({title,items:objects,at:Date.now()}));
+        setDraftState("Draft on device");
+      } catch { setDraftState("Draft storage full · Save now"); }
     };
-    window.addEventListener("beforeunload", saveDraft);
-    return () => window.removeEventListener("beforeunload", saveDraft);
-  }, [userId, currentNoteId, ready]);
+    persist();
+    window.addEventListener("pagehide", persist);
+    return () => window.removeEventListener("pagehide", persist);
+  }, [objects,title,dirty,userId,draftKey]);
+
+  useEffect(() => {
+    if (!dirty && saveStatus !== "saving" && saveStatus !== "error") return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty,saveStatus]);
 
   const loadedNoteId = useRef<string | null>(null);
 
@@ -582,10 +599,12 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     if (error) {
       alert("Could not save: " + error.message);
     } else {
+      if (!currentNoteId) localStorage.removeItem(draftKey);
       if (savedId) window.dispatchEvent(new CustomEvent("note-saved", { detail: { id: savedId, title: payload.title } }));
       setShowSuccess(true);
       setTimeout(() => setShowSuccess(false), 2500);
       onSaved?.();
+      return true;
     }
   };
 
@@ -773,55 +792,26 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   }, [currentNoteId, userId]);
 
   useEffect(() => {
-
-    const onNew = () => {
-      setObjects([
-        { id: "demo-heading", type: "text", x: 40, y: 30, text: "My Note Title", fontSize: 36, fill: "#111827", fontWeight: "bold" },
-        { id: "demo-body", type: "text", x: 40, y: 90, text: "Double-click text to edit", fontSize: 18, fill: "#374151" },
-      ]);
-      setSelectedId(null);
-      transformerRef.current?.nodes([]);
-    };
-    const hasMeaningfulContent = (objs: CanvasObject[]) => {
-      if (objs.length === 0) return false;
-      // Ignore pure demo placeholder
-      if (objs.length === 2 && objs[0].id === "demo-heading" && objs[1].id === "demo-body") return false;
+    if (!leave) return;
+    leave.current = async () => {
+      if (currentNoteId) {
+        if (canEdit && (saveStatus === "saving" || saveStatus === "error")) {
+          try { await sync.current!.save(title || "Untitled Note"); }
+          catch { alert("Save failed. Your note is still open."); return false; }
+        }
+        return true;
+      }
+      if (!dirty) return true;
+      if (confirm("Save this note before leaving? Choose Cancel for discard options.")) {
+        return (await performSave(true)) === true;
+      }
+      if (!confirm("Discard this draft? Choose Cancel to keep editing.")) return false;
+      localStorage.removeItem(draftKey);
+      window.dispatchEvent(new CustomEvent("note-title", {detail:"Untitled Note"}));
       return true;
     };
-    const onSaveDraft = async (e: Event) => {
-      const draftTitle = (e as CustomEvent).detail?.title || "Draft";
-      if (!userId) return;
-      const current = objectsRef.current;
-      if (!hasMeaningfulContent(current)) return; // don't save empty/placeholder
-      const payload = { title: draftTitle.startsWith("Draft") ? draftTitle : `Draft - ${draftTitle}`, canvas_data: serializeCanvas(current), user_id: userId, updated_at: new Date().toISOString() };
-      if (currentNoteId) {
-        await supabase.from("notes").update(payload).eq("id", currentNoteId);
-      } else {
-        await supabase.from("notes").insert(payload);
-      }
-      onSaved?.();
-    };
-    const onCheckAndDraft = async (e: Event) => {
-      const title = (e as CustomEvent).detail?.title || "Draft";
-      if (!userId) return;
-      const current = objectsRef.current;
-      if (!hasMeaningfulContent(current)) return;
-      const payload = { title: title.startsWith("Draft") ? title : `Draft - ${title}`, canvas_data: serializeCanvas(current), user_id: userId, updated_at: new Date().toISOString() };
-      if (currentNoteId) await supabase.from("notes").update(payload).eq("id", currentNoteId);
-      else await supabase.from("notes").insert(payload);
-      onSaved?.();
-    };
-
-    window.addEventListener("new-note", onNew);
-    window.addEventListener("save-draft", onSaveDraft);
-    window.addEventListener("check-and-draft", onCheckAndDraft);
-    return () => {
-
-      window.removeEventListener("new-note", onNew);
-      window.removeEventListener("save-draft", onSaveDraft);
-      window.removeEventListener("check-and-draft", onCheckAndDraft);
-    };
-  }, [userId, currentNoteId, onSaved]);
+    return () => { leave.current = null; };
+  });
 
   const takeSnapshot = () => {
     const stage = stageRef.current;
@@ -1161,6 +1151,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           <div className="absolute top-2 left-2 z-10 bg-amber-100 text-amber-800 text-xs px-2 py-1 rounded-full">Read-only</div>
         )}
         <div className="absolute top-2 right-2 z-10 flex items-center gap-2">
+          {!currentNoteId && draftState && <span role="status" className="text-xs rounded-lg bg-white text-zinc-700 px-2 py-1 shadow">{draftState}</span>}
           {saveStatus !== "idle" && (
             <div className={`text-xs px-2 py-1 rounded-full border shadow ${saveStatus === "error" ? "bg-red-50 text-red-700" : saveStatus === "saving" ? "bg-zinc-50 text-zinc-500" : "bg-green-50 text-green-700"}`} title={saveError}>
               {saveStatus === "saving" ? "Saving…" : saveStatus === "error" ? "Save failed" : "Saved"}

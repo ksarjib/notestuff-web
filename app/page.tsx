@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import Notebook from "@/components/Notebook";
+import { useState, useEffect, useRef } from "react";
 import Canvas from "@/components/Canvas";
 import { Menu, X, LogOut, Download, Trash2, FilePlus, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Settings, User, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -28,16 +29,23 @@ export default function Home() {
   const [space, setSpace] = useState<Space>("notes");
   const [currentNoteId, setCurrentNoteId] = useState<string | null>(null);
   const [saveTitle, setSaveTitle] = useState("Untitled Note");
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const leave = useRef<(() => Promise<boolean>) | null>(null);
+  const [editorVersion, resetEditor] = useState(0);
+  const [resolved, setResolved] = useState(false);
+  const [targetFolder,setTargetFolder] = useState("");
+  const go = async (next: () => void) => {
+    if (leave.current && !(await leave.current())) return;
+    resetEditor(v=>v+1);
+    next();
+  };
 
   // My Day state (placeholders)
   const [mood, setMood] = useState("creative");
-  const [dayNote, setDayNote] = useState("Built the NoteStuff canvas architecture today. Feeling in the zone! ✨");
+  const [dayNote, setDayNote] = useState("");
   const [shareToSocial, setShareToSocial] = useState(false);
   const [showShareConfirm, setShowShareConfirm] = useState(false);
   const [postcardTemplate, setPostcardTemplate] = useState<"cool" | "love" | "dark">("cool");
   const [dayImage, setDayImage] = useState<string | null>(null);
-  const [myDayId, setMyDayId] = useState<string | null>(null);
   const [socialPosts, setSocialPosts] = useState<any[]>([]);
   const [socialLoading, setSocialLoading] = useState(false);
   const [openComments, setOpenComments] = useState<string | null>(null);
@@ -47,7 +55,6 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState("");
   const [myDayHistory, setMyDayHistory] = useState<any[]>([]);
   const [viewingHistory, setViewingHistory] = useState<any | null>(null);
-  const [noteTagFilter, setNoteTagFilter] = useState("");
   const [newTag, setNewTag] = useState("");
   const [weather, setWeather] = useState<string>("");
   const [displayDate, setDisplayDate] = useState("");
@@ -88,12 +95,21 @@ export default function Home() {
       const detail = (e as CustomEvent).detail;
       if (detail?.id) {
         setCurrentNoteId(detail.id);
+        if (targetFolder && !currentNoteId) {
+          void supabase.auth.getUser().then(async ({data})=>{
+            const tree=data.user?.user_metadata?.noteLibrary;
+            if (!tree?.folders?.[targetFolder]) return;
+            const {error}=await supabase.auth.updateUser({data:{noteLibrary:{...tree,locations:{...tree.locations,[detail.id]:targetFolder}}}});
+            if(error) alert("Saved in My Notes. "+error.message);
+          });
+          setTargetFolder("");
+        }
         if (detail.title) setSaveTitle(detail.title);
       }
     };
     window.addEventListener("note-saved", onSaved);
     return () => window.removeEventListener("note-saved", onSaved);
-  }, []);
+  }, [targetFolder,currentNoteId]);
 
   // Remember the open note so a refresh returns to it
   useEffect(() => {
@@ -138,13 +154,14 @@ export default function Home() {
       const detail = (e as CustomEvent).detail;
       if (!userId || !detail?.image) return;
       if (!confirm("Share this canvas snapshot to Social?")) return;
-      await supabase.from("social_posts").insert({
+      const {error} = await supabase.from("social_posts").insert({
         user_id: userId,
         type: "canvas",
         title: detail.title || saveTitle || "Canvas",
-        content: { title: detail.title },
+        content: { title: detail.title, author:displayName },
         image_url: detail.image,
       });
+      if(error){alert(error.message);return;}
       loadSocialFeed();
       alert("Shared to Social!");
     };
@@ -162,6 +179,7 @@ export default function Home() {
 
   useEffect(() => {
     if (!isLoggedIn || !userId) return;
+    setResolved(true);
     const params = new URLSearchParams(window.location.search);
     const noteId = params.get("note");
     const remembered = !noteId ? localStorage.getItem(`notestuff:note:${userId}`) : null;
@@ -188,20 +206,20 @@ export default function Home() {
     // Try with tags; fall back if the column doesn't exist yet
     let { data, error } = await supabase
       .from("notes")
-      .select("id, title, updated_at, canvas_data, tags")
+      .select("id, title, updated_at, tags")
       .eq("user_id", userId)
       .order("updated_at", { ascending: false });
     if (error) {
       const fallback = await supabase
         .from("notes")
-        .select("id, title, updated_at, canvas_data")
+        .select("id, title, updated_at")
         .eq("user_id", userId)
         .order("updated_at", { ascending: false });
       data = (fallback.data || []).map((n) => ({ ...n, tags: [] as string[] }));
       error = fallback.error;
     }
     if (!error && data) setNotes(data);
-    else console.error("loadNotesList", error);
+    else if(error) alert("Cannot load My Notes. " + error.message);
     setNotesLoading(false);
   };
 
@@ -218,7 +236,6 @@ export default function Home() {
     if (!userId) return;
     const { data } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", getToday()).maybeSingle();
     if (data) {
-      setMyDayId(data.id);
       setMood(data.mood || "creative");
       setDayNote(data.note || "");
       setDayImage(data.image_url || null);
@@ -227,44 +244,94 @@ export default function Home() {
     }
   };
 
-  const saveMyDay = async (override?: Partial<{ mood: string; note: string; image: string | null; template: string; shared: boolean }>) => {
-    if (!userId) return;
-    const payload = {
-      user_id: userId,
-      date: getToday(),
-      mood: override?.mood ?? mood,
-      note: override?.note ?? dayNote,
-      image_url: override?.image !== undefined ? override.image : dayImage,
-      template: override?.template ?? postcardTemplate,
-      shared_to_social: override?.shared !== undefined ? override.shared : shareToSocial,
-      updated_at: new Date().toISOString(),
+  const dayQueue = useRef(Promise.resolve());
+  const feedVersion = useRef(0);
+  const [feedError, setFeedError] = useState("");
+  const [publishing, setPublishing] = useState(false);
+  const saveMyDay = (override?: Partial<{ mood: string; note: string; image: string | null; template: string; shared: boolean }>) => {
+    if (!userId) return Promise.resolve();
+    const date = getToday();
+    const work = async () => {
+      const lookup = await supabase.from("my_day_posts").select("id,shared_to_social")
+        .eq("user_id",userId).eq("date",date).order("updated_at",{ascending:false}).limit(1).maybeSingle();
+      if (lookup.error) throw lookup.error;
+      const old = lookup.data;
+      const payload = {
+        user_id:userId, date, mood:override?.mood ?? mood, note:override?.note ?? dayNote,
+        image_url:override?.image !== undefined ? override.image : dayImage,
+        template:override?.template ?? postcardTemplate,
+        shared_to_social:!!old?.shared_to_social, updated_at:new Date().toISOString(),
+      };
+      const saved = await (old ? supabase.from("my_day_posts").update(payload).eq("id",old.id)
+        : supabase.from("my_day_posts").insert(payload)).select("id").single();
+      if (saved.error) throw saved.error;
+      const source = saved.data.id;
+      const shared = override?.shared ?? payload.shared_to_social;
+      if (shared || override?.shared === false) {
+        const match = () => supabase.from("social_posts").select("id").eq("user_id",userId)
+          .eq("type","myday").eq("source_id",source);
+        const previous = await match();
+        if (previous.error) throw previous.error;
+        const ids = previous.data.map(p=>p.id);
+        if (shared) {
+          const post = {user_id:userId,source_id:source,type:"myday",title:"My Day",
+            content:{note:payload.note,mood:payload.mood,template:payload.template,author:displayName},
+            image_url:payload.image_url};
+          const result = await (ids.length ? supabase.from("social_posts").update(post).eq("id",ids[0])
+            : supabase.from("social_posts").insert(post)).select("id").single();
+          if (result.error) throw result.error;
+        } else if (ids.length) {
+          const removed = await supabase.from("social_posts").delete().eq("user_id",userId).in("id",ids).select("id");
+          if (removed.error || removed.data?.length !== ids.length) throw removed.error || new Error("Could not unpublish");
+        }
+        if (shared !== payload.shared_to_social) {
+          const flag = await supabase.from("my_day_posts").update({shared_to_social:shared}).eq("id",source).select("id").single();
+          if (flag.error) throw flag.error;
+        }
+        setShareToSocial(shared);
+        void loadSocialFeed();
+      }
+      void loadMyDayHistory();
     };
-    if (myDayId) {
-      await supabase.from("my_day_posts").update(payload).eq("id", myDayId);
-    } else {
-      const { data } = await supabase.from("my_day_posts").insert(payload).select("id").single();
-      if (data) setMyDayId(data.id);
-    }
+    dayQueue.current = dayQueue.current.then(work).catch(e=>alert("My Day could not finish saving. " + e.message));
+    return dayQueue.current;
   };
-
+  const publish = async (shared: boolean) => {
+    setPublishing(true);
+    try { await saveMyDay({shared}); } finally { setPublishing(false); }
+  };
   const loadSocialFeed = async () => {
+    const version = ++feedVersion.current;
     setSocialLoading(true);
-    const { data } = await supabase.from("social_posts").select("*, users:user_id(email)").order("created_at", { ascending: false }).limit(30);
-    const posts = data || [];
-    // attach like counts
-    for (const p of posts) {
-      const { count } = await supabase.from("social_likes").select("*", { count: "exact", head: true }).eq("post_id", p.id);
-      p.like_count = count || 0;
-      const { count: cCount } = await supabase.from("social_comments").select("*", { count: "exact", head: true }).eq("post_id", p.id);
-      p.comment_count = cCount || 0;
-    }
+    setFeedError("");
+    const { data,error } = await supabase.from("social_posts").select("*").order("created_at", { ascending: false }).limit(50);
+    if (version !== feedVersion.current) return;
+    if (error) { setFeedError(error.message); setSocialLoading(false); return; }
+    const posts = data ?? [];
     setSocialPosts(posts);
-    if (userId) {
-      const { data: myLikes } = await supabase.from("social_likes").select("post_id").eq("user_id", userId);
-      setLikedPosts(new Set((myLikes || []).map((l: any) => l.post_id)));
-    }
     setSocialLoading(false);
+    if (!posts.length) return;
+    const ids = posts.map(p=>p.id);
+    const [likes, replies] = await Promise.all([
+      supabase.from("social_likes").select("post_id,user_id").in("post_id",ids),
+      supabase.from("social_comments").select("post_id").in("post_id",ids),
+    ]);
+    if (version !== feedVersion.current) return;
+    setLikedPosts(new Set((likes.data || []).filter(l=>l.user_id===userId).map(l=>l.post_id)));
+    setSocialPosts(posts.map(p=>({...p,
+      like_count:likes.data?.filter(l=>l.post_id===p.id).length || 0,
+      comment_count:replies.data?.filter(r=>r.post_id===p.id).length || 0,
+    })));
   };
+  useEffect(()=>{
+    if (space !== "social" || !userId) return;
+    const refresh = () => { if (!document.hidden) void loadSocialFeed(); };
+    refresh();
+    const channel = supabase.channel("feed:"+userId).on("postgres_changes",
+      {event:"*",schema:"public",table:"social_posts"},refresh).subscribe();
+    window.addEventListener("focus",refresh);
+    return ()=>{window.removeEventListener("focus",refresh);void supabase.removeChannel(channel);};
+  },[space,userId]);
 
   const toggleLike = async (postId: string) => {
     if (!userId) return;
@@ -280,7 +347,7 @@ export default function Home() {
   };
 
   const loadComments = async (postId: string) => {
-    const { data } = await supabase.from("social_comments").select("*, users:user_id(email)").eq("post_id", postId).order("created_at");
+    const { data } = await supabase.from("social_comments").select("*").eq("post_id", postId).order("created_at");
     setComments((c) => ({ ...c, [postId]: data || [] }));
   };
 
@@ -292,25 +359,6 @@ export default function Home() {
     loadSocialFeed();
   };
 
-  const shareToSocialFeed = async () => {
-    if (!userId) return;
-    await saveMyDay({ shared: true });
-    await supabase.from("social_posts").insert({
-      user_id: userId,
-      type: "myday",
-      source_id: myDayId,
-      title: "My Day",
-      content: { note: dayNote, mood, template: postcardTemplate },
-      image_url: dayImage,
-    });
-    setShareToSocial(true);
-    loadSocialFeed();
-  };
-
-  const saveCurrentAsDraft = async () => {
-    if (!userId) return;
-    window.dispatchEvent(new CustomEvent("save-draft", { detail: { title: saveTitle.trim() || "Draft" } }));
-  };
 
   const generateStory = async (period: "week" | "month") => {
     if (!userId) return;
@@ -339,22 +387,24 @@ export default function Home() {
     setSaveTitle(next);
     if (!currentNoteId || !userId) return;
     const { error } = await supabase.from("notes").update({ title: next }).eq("id", currentNoteId);
-    if (error) console.error("rename", error);
+    if (error) alert("Rename failed. " + error.message);
   };
 
   const addTagToNote = async (noteId: string, tag: string) => {
     const note = notes.find((n) => n.id === noteId);
     if (!note || !tag.trim()) return;
     const tags = Array.from(new Set([...(note.tags || []), tag.trim()]));
-    await supabase.from("notes").update({ tags }).eq("id", noteId);
+    const {error}=await supabase.from("notes").update({ tags }).eq("id", noteId);
+    if(error) alert(error.message);
     loadNotesList();
   };
 
   const handleNewNote = async () => {
-    window.dispatchEvent(new CustomEvent("check-and-draft", { detail: { title: saveTitle } }));
+    if (leave.current && !(await leave.current())) return;
+    resetEditor(v=>v+1);
     setCurrentNoteId(null);
     setSaveTitle("Untitled Note");
-    setHasUnsavedChanges(false);
+
     if (userId) localStorage.removeItem(`notestuff:note:${userId}`);
     const url = new URL(window.location.href);
     url.searchParams.delete("note");
@@ -362,7 +412,7 @@ export default function Home() {
     setView("canvas");
     setSpace("notes");
     setMenuOpen(false);
-    window.dispatchEvent(new CustomEvent("new-note"));
+    setTargetFolder("");
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -403,7 +453,12 @@ export default function Home() {
   };
 
   const handleLogout = async () => {
+    if (leave.current && !(await leave.current())) return;
     await supabase.auth.signOut();
+    setResolved(false);
+    setSaveTitle("Untitled Note");
+    setSocialPosts([]); setDayNote(""); setDayImage(null); setShareToSocial(false);
+    window.history.replaceState({}, "", window.location.pathname);
     setMenuOpen(false);
     setUsername("");
     setPassword("");
@@ -501,7 +556,7 @@ export default function Home() {
             return (
               <button
                 key={s.id}
-                onClick={() => { setSpace(s.id); if (s.id === "notes") setView("canvas"); }}
+                onClick={() => go(() => { setSpace(s.id); if (s.id === "notes") setView("canvas"); })}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition ${active ? "bg-indigo-600 text-white" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}
               >
                 <Icon size={18} />
@@ -548,7 +603,7 @@ export default function Home() {
                   onClick={(e) => e.currentTarget.select()}
                   onBlur={() => saveNoteTitle()}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.currentTarget.blur(); } }}
-                  className="font-semibold bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 rounded px-2 py-0.5 focus:border-indigo-500 focus:outline-none w-48 sm:w-64"
+                  className="font-semibold bg-white dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 rounded px-2 py-0.5 focus:border-indigo-500 focus:outline-none w-full max-w-48 sm:w-64"
                   aria-label="Note name"
                   placeholder="Note name"
                 />
@@ -568,12 +623,12 @@ export default function Home() {
                 <button onClick={handleNewNote} className="hidden sm:flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:text-indigo-300">
                   <FilePlus size={14} /> New
                 </button>
-                <button onClick={() => { setView("notes"); loadNotesList(); }} className="p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800" title="My Notes">
-                  <FolderOpen size={18} />
+                <button onClick={() => go(() => { setView("notes"); loadNotesList(); })} className="inline-flex items-center shrink-0 whitespace-nowrap gap-1.5 px-2 py-2 font-medium text-sm rounded-lg text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950" title="My Notes">
+                  <FolderOpen size={23} /> My Notes
                 </button>
               </>
             )}
-            <div className="hidden sm:block text-sm text-zinc-500">{user}</div>
+            <div className="hidden lg:block max-w-28 truncate text-sm text-zinc-500">{user}</div>
           </div>
         </header>
 
@@ -590,7 +645,7 @@ export default function Home() {
                 {spaces.map((s) => {
                   const Icon = s.icon;
                   return (
-                    <button key={s.id} onClick={() => { setSpace(s.id); setMenuOpen(false); if (s.id === "notes") setView("canvas"); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
+                    <button key={s.id} onClick={() => go(() => { setSpace(s.id); setMenuOpen(false); if (s.id === "notes") setView("canvas"); })} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
                       <Icon size={18} /> {s.label}
                     </button>
                   );
@@ -599,7 +654,7 @@ export default function Home() {
                 <button onClick={handleNewNote} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
                   <FilePlus size={18} /> New Note
                 </button>
-                <button onClick={() => { setView("notes"); setSpace("notes"); setMenuOpen(false); loadNotesList(); }} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
+                <button onClick={() => go(() => { setView("notes"); setSpace("notes"); setMenuOpen(false); loadNotesList(); })} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
                   <FolderOpen size={18} /> My Notes
                 </button>
               </div>
@@ -615,69 +670,20 @@ export default function Home() {
         {/* Content area */}
         <main className="flex-1 min-h-0 overflow-hidden relative">
           {space === "notes" && view === "notes" && (
-            <div className="h-full overflow-auto p-6">
-              <div className="mb-4 flex items-center gap-2">
-                <input
-                  value={noteTagFilter}
-                  onChange={(e) => setNoteTagFilter(e.target.value)}
-                  placeholder="Filter by tag…"
-                  className="px-3 py-1.5 text-sm border rounded-lg bg-transparent w-48"
-                />
-              </div>
-              {notesLoading && (
-                <div className="text-center text-zinc-400 py-20">Loading notes…</div>
-              )}
-              {!notesLoading && notes.length === 0 && (
-                <div className="text-center text-zinc-500 py-20">No saved notes yet. Create one from the canvas.</div>
-              )}
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {notes.filter((n) => !noteTagFilter || (n.tags || []).some((t) => t.toLowerCase().includes(noteTagFilter.toLowerCase()))).map((n) => (
-                  <button
-                    key={n.id}
-                    onClick={() => {
-                      setCurrentNoteId(n.id);
-                      setSaveTitle(n.title || "Untitled");
-                      setView("canvas");
-                      setSpace("notes");
-                      window.dispatchEvent(new CustomEvent("load-note", { detail: n.id }));
-                    }}
-                    className="group bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl overflow-hidden shadow-sm hover:shadow-md transition text-left"
-                  >
-                    <div className="aspect-[4/3] bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-400 text-xs">
-                      Canvas
-                    </div>
-                    <div className="p-3">
-                      <div className="font-medium text-sm truncate">{n.title || "Untitled"}</div>
-                      <div className="text-xs text-zinc-500 mt-1">{new Date(n.updated_at).toLocaleDateString()}</div>
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {(n.tags || []).map((t) => (
-                          <span key={t} className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">{t}</span>
-                        ))}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const tag = prompt("Add tag");
-                            if (tag) addTagToNote(n.id, tag);
-                          }}
-                          className="text-[10px] px-1.5 py-0.5 rounded border border-dashed text-zinc-400 hover:text-indigo-600"
-                        >+ tag</button>
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <Notebook notes={notes} loading={notesLoading} tag={addTagToNote}
+              create={async folder=>{await handleNewNote();setTargetFolder(folder);}}
+              open={n=>{setCurrentNoteId(n.id);setSaveTitle(n.title || "Untitled");setView("canvas");setTargetFolder("");}}/>
           )}
 
-          {space === "notes" && view === "canvas" && (
+          {resolved && space === "notes" && view === "canvas" && (
             <Canvas
-              key={JSON.stringify([userId, currentNoteId])}
+              key={JSON.stringify([userId, currentNoteId, editorVersion])}
               userId={userId}
               currentNoteId={currentNoteId}
               title={saveTitle}
               displayName={displayName}
               onSaved={loadNotesList}
-              onChange={() => setHasUnsavedChanges(true)}
+              leave={leave}
             />
           )}
 
@@ -700,7 +706,7 @@ export default function Home() {
                       ].map((m) => (
                         <button
                           key={m.id}
-                          onClick={() => setMood(m.id)}
+                          onClick={() => {setMood(m.id); void saveMyDay({mood:m.id});}}
                           className={`px-3 py-1 rounded-full text-[11px] border transition ${
                             mood === m.id
                               ? "bg-indigo-50 border-indigo-300 text-indigo-700 dark:bg-indigo-900/40 dark:border-indigo-600 dark:text-indigo-300"
@@ -843,10 +849,11 @@ export default function Home() {
                     </span>
                     <button
                       onClick={() => {
+                        if (publishing) return;
                         if (!shareToSocial) {
                           setShowShareConfirm(true);
                         } else {
-                          setShareToSocial(false);
+                          void publish(false);
                         }
                       }}
                       className={`relative w-12 h-7 rounded-full transition ${shareToSocial ? "bg-indigo-600" : "bg-zinc-300 dark:bg-zinc-600"}`}
@@ -934,7 +941,8 @@ export default function Home() {
                   <span className="absolute left-3 top-2.5 text-zinc-400"><svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="7" cy="7" r="5"/><path d="M12 12l3 3"/></svg></span>
                 </div>
 
-                {/* Real posts */}
+                <button className="text-sm text-indigo-500 mb-3" onClick={loadSocialFeed}>Refresh feed</button>
+                {feedError && <p role="alert">{feedError}</p>}
                 {socialLoading && <div className="text-center text-zinc-400 py-8">Loading feed…</div>}
                 {!socialLoading && socialPosts.length === 0 && (
                   <div className="text-center text-zinc-500 py-12">No shared posts yet. Share a My Day postcard or a canvas snapshot.</div>
@@ -945,9 +953,9 @@ export default function Home() {
                     const q = searchQuery.toLowerCase();
                     return (post.content?.note || "").toLowerCase().includes(q) ||
                            (post.title || "").toLowerCase().includes(q) ||
-                           (post.users?.email || "").toLowerCase().includes(q);
+                           (post.content?.author || "").toLowerCase().includes(q);
                   }).map((post) => {
-                    const name = post.users?.email?.split("@")[0] || "Someone";
+                    const name = post.content?.author || (post.user_id === userId ? "You" : "Member");
                     const time = new Date(post.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
                     return (
                       <div key={post.id} className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
@@ -999,7 +1007,6 @@ export default function Home() {
                   })}
                 </div>
 
-                <p className="text-center text-xs text-zinc-400 mt-6">Social feed is a placeholder — real posts and following coming later.</p>
               </div>
             </div>
           )}
@@ -1013,7 +1020,7 @@ export default function Home() {
             return (
               <button
                 key={s.id}
-                onClick={() => { setSpace(s.id); if (s.id === "notes") setView("canvas"); }}
+                onClick={() => go(() => { setSpace(s.id); if (s.id === "notes") setView("canvas"); })}
                 className={`flex flex-col items-center gap-0.5 px-4 py-1 text-xs ${active ? "text-indigo-600" : "text-zinc-500"}`}
               >
                 <Icon size={22} />
@@ -1041,7 +1048,7 @@ export default function Home() {
               </button>
               <button
                 onClick={() => {
-                  shareToSocialFeed();
+                  void publish(true);
                   setShowShareConfirm(false);
                 }}
                 className="flex-1 py-2.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
