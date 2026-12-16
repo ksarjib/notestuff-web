@@ -1,5 +1,7 @@
 "use client";
 
+import Postcard from "@/components/Postcard";
+import { groupPosts } from "@/lib/groupPosts";
 import Notebook from "@/components/Notebook";
 import { useState, useEffect, useRef } from "react";
 import Canvas from "@/components/Canvas";
@@ -275,9 +277,15 @@ export default function Home() {
         const previous = await match();
         if (previous.error) throw previous.error;
         const ids = previous.data.map(p=>p.id);
+        // Adopt a pre-fix share if the first insert happened before My Day returned its ID.
+        const legacy = await supabase.from("social_posts").select("id").eq("user_id",userId)
+          .eq("type","myday").is("source_id",null).gte("created_at",date+"T00:00:00Z")
+          .lt("created_at",new Date(Date.parse(date)+86400000).toISOString()).order("created_at",{ascending:false});
+        if (legacy.error) throw legacy.error;
+        ids.push(...legacy.data.map(row=>row.id));
         if (shared) {
           const post = {user_id:userId,source_id:source,type:"myday",title:"My Day",
-            content:{note:payload.note,mood:payload.mood,template:payload.template,author:displayName},
+            content:{note:payload.note,mood:payload.mood,template:payload.template,author:displayName,weather,date},
             image_url:payload.image_url};
           const result = await (ids.length ? supabase.from("social_posts").update(post).eq("id",ids[0])
             : supabase.from("social_posts").insert(post)).select("id").single();
@@ -309,20 +317,20 @@ export default function Home() {
     const { data,error } = await supabase.from("social_posts").select("*").order("created_at", { ascending: false }).limit(50);
     if (version !== feedVersion.current) return;
     if (error) { setFeedError(error.message); setSocialLoading(false); return; }
-    const posts = data ?? [];
+    const posts = groupPosts<any>(data ?? []);
     setSocialPosts(posts);
     setSocialLoading(false);
     if (!posts.length) return;
-    const ids = posts.map(p=>p.id);
+    const ids = posts.flatMap(p=>p.postIds);
     const [likes, replies] = await Promise.all([
       supabase.from("social_likes").select("post_id,user_id").in("post_id",ids),
       supabase.from("social_comments").select("post_id").in("post_id",ids),
     ]);
     if (version !== feedVersion.current) return;
-    setLikedPosts(new Set((likes.data || []).filter(l=>l.user_id===userId).map(l=>l.post_id)));
+    setLikedPosts(new Set<string>(posts.filter(p=>likes.data?.some(l=>l.user_id===userId && p.postIds.includes(l.post_id))).map(p=>p.id)));
     setSocialPosts(posts.map(p=>({...p,
-      like_count:likes.data?.filter(l=>l.post_id===p.id).length || 0,
-      comment_count:replies.data?.filter(r=>r.post_id===p.id).length || 0,
+      like_count:new Set(likes.data?.filter(l=>p.postIds.includes(l.post_id)).map(l=>l.user_id)).size,
+      comment_count:replies.data?.filter(r=>p.postIds.includes(r.post_id)).length || 0,
     })));
   };
   useEffect(()=>{
@@ -335,11 +343,12 @@ export default function Home() {
     return ()=>{window.removeEventListener("focus",refresh);void supabase.removeChannel(channel);};
   },[space,userId]);
 
+  const related = (id:string):string[] => socialPosts.find(p=>p.id===id)?.postIds ?? [id];
   const toggleLike = async (postId: string) => {
     if (!userId) return;
     const already = likedPosts.has(postId);
     if (already) {
-      const {error}=await supabase.from("social_likes").delete().eq("post_id", postId).eq("user_id", userId);
+      const {error}=await supabase.from("social_likes").delete().in("post_id", related(postId)).eq("user_id", userId);
       if(error) return alert(error.message);
       setLikedPosts((s) => { const n = new Set(s); n.delete(postId); return n; });
     } else {
@@ -351,7 +360,7 @@ export default function Home() {
   };
 
   const loadComments = async (postId: string) => {
-    const { data,error } = await supabase.from("social_comments").select("*").eq("post_id", postId).order("created_at");
+    const { data,error } = await supabase.from("social_comments").select("*").in("post_id", related(postId)).order("created_at");
     if(error) return alert(error.message);
     setComments((c) => ({ ...c, [postId]: data || [] }));
   };
@@ -725,72 +734,9 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {/* Stamp-style Postcard */}
-                  <div className="mx-3 mb-4">
-                    <svg width="0" height="0" className="absolute">
-                      <defs>
-                        <clipPath id="stampClip" clipPathUnits="objectBoundingBox">
-                          <path d="M0.04,0.02 
-                            Q0.06,0 0.08,0.02 Q0.10,0 0.12,0.02 Q0.14,0 0.16,0.02 Q0.18,0 0.20,0.02 
-                            Q0.22,0 0.24,0.02 Q0.26,0 0.28,0.02 Q0.30,0 0.32,0.02 Q0.34,0 0.36,0.02 
-                            Q0.38,0 0.40,0.02 Q0.42,0 0.44,0.02 Q0.46,0 0.48,0.02 Q0.50,0 0.52,0.02 
-                            Q0.54,0 0.56,0.02 Q0.58,0 0.60,0.02 Q0.62,0 0.64,0.02 Q0.66,0 0.68,0.02 
-                            Q0.70,0 0.72,0.02 Q0.74,0 0.76,0.02 Q0.78,0 0.80,0.02 Q0.82,0 0.84,0.02 
-                            Q0.86,0 0.88,0.02 Q0.90,0 0.92,0.02 Q0.94,0 0.96,0.02 
-                            L0.98,0.04 
-                            Q1,0.06 0.98,0.08 Q1,0.10 0.98,0.12 Q1,0.14 0.98,0.16 Q1,0.18 0.98,0.20 
-                            Q1,0.22 0.98,0.24 Q1,0.26 0.98,0.28 Q1,0.30 0.98,0.32 Q1,0.34 0.98,0.36 
-                            Q1,0.38 0.98,0.40 Q1,0.42 0.98,0.44 Q1,0.46 0.98,0.48 Q1,0.50 0.98,0.52 
-                            Q1,0.54 0.98,0.56 Q1,0.58 0.98,0.60 Q1,0.62 0.98,0.64 Q1,0.66 0.98,0.68 
-                            Q1,0.70 0.98,0.72 Q1,0.74 0.98,0.76 Q1,0.78 0.98,0.80 Q1,0.82 0.98,0.84 
-                            Q1,0.86 0.98,0.88 Q1,0.90 0.98,0.92 Q1,0.94 0.98,0.96 
-                            L0.96,0.98 
-                            Q0.94,1 0.92,0.98 Q0.90,1 0.88,0.98 Q0.86,1 0.84,0.98 Q0.82,1 0.80,0.98 
-                            Q0.78,1 0.76,0.98 Q0.74,1 0.72,0.98 Q0.70,1 0.68,0.98 Q0.66,1 0.64,0.98 
-                            Q0.62,1 0.60,0.98 Q0.58,1 0.56,0.98 Q0.54,1 0.52,0.98 Q0.50,1 0.48,0.98 
-                            Q0.46,1 0.44,0.98 Q0.42,1 0.40,0.98 Q0.38,1 0.36,0.98 Q0.34,1 0.32,0.98 
-                            Q0.30,1 0.28,0.98 Q0.26,1 0.24,0.98 Q0.22,1 0.20,0.98 Q0.18,1 0.16,0.98 
-                            Q0.14,1 0.12,0.98 Q0.10,1 0.08,0.98 Q0.06,1 0.04,0.98 
-                            L0.02,0.96 
-                            Q0,0.94 0.02,0.92 Q0,0.90 0.02,0.88 Q0,0.86 0.02,0.84 Q0,0.82 0.02,0.80 
-                            Q0,0.78 0.02,0.76 Q0,0.74 0.02,0.72 Q0,0.70 0.02,0.68 Q0,0.66 0.02,0.64 
-                            Q0,0.62 0.02,0.60 Q0,0.58 0.02,0.56 Q0,0.54 0.02,0.52 Q0,0.50 0.02,0.48 
-                            Q0,0.46 0.02,0.44 Q0,0.42 0.02,0.40 Q0,0.38 0.02,0.36 Q0,0.34 0.02,0.32 
-                            Q0,0.30 0.02,0.28 Q0,0.26 0.02,0.24 Q0,0.22 0.02,0.20 Q0,0.18 0.02,0.16 
-                            Q0,0.14 0.02,0.12 Q0,0.12 0.02,0.10 Q0,0.08 0.02,0.06 Q0,0.04 0.02,0.02 Z" />
-                        </clipPath>
-                      </defs>
-                    </svg>
-
-                    <div
-                      className="relative"
-                      style={{
-                        filter: "drop-shadow(0 6px 16px rgba(0,0,0,0.12))",
-                      }}
-                    >
-                      <div
-                        className="p-3"
-                        style={{
-                          clipPath: "url(#stampClip)",
-                          background: postcardTemplate === "love" ? "#fce7f3" :
-                                      postcardTemplate === "dark" ? "#18181b" : "#dbeafe",
-                        }}
-                      >
-                        <div
-                          className="rounded-lg overflow-hidden"
-                          style={{
-                            background: postcardTemplate === "love" ? "#fff1f2" :
-                                        postcardTemplate === "dark" ? "#09090b" : "#eff6ff",
-                          }}
-                        >
-                          {/* Photo */}
-                          <div className="aspect-[4/3] relative bg-zinc-200 group">
-                            <img
-                              src={dayImage || "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=800&q=80"}
-                              alt="Postcard"
-                              className="w-full h-full object-cover"
-                            />
-                            <label className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition cursor-pointer">
+                  <Postcard note={dayNote} image={dayImage} mood={mood} template={postcardTemplate}
+                    weather={weather} onEdit={setDayNote} onSave={()=>void saveMyDay()}>
+                    <label className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition cursor-pointer">
                               <span className="opacity-0 group-hover:opacity-100 text-white text-xs bg-black/60 px-3 py-1 rounded-full">Change photo</span>
                               <input
                                 type="file"
@@ -818,35 +764,7 @@ export default function Home() {
                                 }}
                               />
                             </label>
-                          </div>
-
-                          {/* Text */}
-                          <div className="px-4 pt-3 pb-1">
-                            <textarea
-                              value={dayNote}
-                              onChange={(e) => setDayNote(e.target.value)}
-                              onBlur={() => saveMyDay()}
-                              className="w-full text-[16px] leading-snug bg-transparent resize-none outline-none min-h-[64px] italic"
-                              style={{
-                                fontFamily: "Georgia, 'Times New Roman', serif",
-                                color: postcardTemplate === "love" ? "#9d174d" :
-                                       postcardTemplate === "dark" ? "#e4e4e7" : "#1e40af",
-                              }}
-                              placeholder="Write about your day..."
-                            />
-                          </div>
-
-                          {/* Mood badge */}
-                          <div className="px-4 pb-3">
-                            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
-                              <span>💡</span>
-                              <span>Creative & Inspired{weather ? ` · ${weather}` : ""}</span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  </Postcard>
 
                   {/* Share toggle */}
                   <div className="mx-5 mb-3 px-4 py-3 rounded-xl bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-between shadow-sm">
@@ -922,9 +840,7 @@ export default function Home() {
                   <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setViewingHistory(null)}>
                     <div className="bg-white dark:bg-zinc-900 rounded-2xl p-5 max-w-sm w-full mx-4" onClick={(e) => e.stopPropagation()}>
                       <div className="text-sm text-zinc-500 mb-1">{viewingHistory.date}</div>
-                      <div className="font-medium mb-2 capitalize">{viewingHistory.mood} · {viewingHistory.template}</div>
-                      {viewingHistory.image_url && <img src={viewingHistory.image_url} alt="" className="w-full rounded-lg mb-2 max-h-40 object-cover" />}
-                      <p className="text-sm mb-4">{viewingHistory.note}</p>
+                      <Postcard {...viewingHistory} image={viewingHistory.image_url}/>
                       <button onClick={() => setViewingHistory(null)} className="w-full py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-sm">Close</button>
                     </div>
                   </div>
@@ -961,7 +877,7 @@ export default function Home() {
                            (post.title || "").toLowerCase().includes(q) ||
                            (post.content?.author || "").toLowerCase().includes(q);
                   }).map((post) => {
-                    const name = post.content?.author || (post.user_id === userId ? "You" : "Member");
+                    const name = post.user_id === userId ? displayName || "You" : post.content?.author || "Member";
                     const time = new Date(post.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
                     return (
                       <div key={post.id} className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
@@ -974,11 +890,15 @@ export default function Home() {
                             <div className="text-xs text-zinc-500">{post.type === "myday" ? "Shared from My Day" : "Shared a Canvas"} · {time}</div>
                           </div>
                         </div>
-                        {post.content?.note && <p className="text-sm mb-3">{post.content.note}</p>}
-                        {post.title && post.type === "canvas" && <p className="text-sm font-medium mb-2">{post.title}</p>}
-                        {post.image_url && (
-                          <img src={post.image_url} alt="" className="w-full rounded-lg mb-3 max-h-64 object-cover" />
-                        )}
+                        {post.type === "myday" ? (
+                          <div className="-mx-4">
+                            <Postcard template={post.content?.template} note={post.content?.note}
+                              mood={post.content?.mood} weather={post.content?.weather} image={post.image_url}/>
+                          </div>
+                        ) : <>
+                          {post.title && <p className="text-sm font-medium mb-2">{post.title}</p>}
+                          {post.image_url && <img src={post.image_url} alt="Canvas" className="w-full rounded-lg mb-3 object-contain" />}
+                        </>}
                         <div className="flex items-center gap-4 text-zinc-500 text-sm">
                           <button onClick={() => toggleLike(post.id)} className={`flex items-center gap-1 hover:text-red-500 ${likedPosts.has(post.id) ? "text-red-500" : ""}`}>
                             <Heart size={16} fill={likedPosts.has(post.id) ? "currentColor" : "none"} /> {post.like_count || 0}
