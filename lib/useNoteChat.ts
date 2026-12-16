@@ -3,10 +3,10 @@ import { supabase } from "./supabase";
 import { watchNote } from "./watchNote";
 import { mergeMessages } from "./merge";
 
-type Message = { id: string; from: string; time: string; text: string; image?: string | null; created?: string };
-type Row = { id: string; author_name: string; created_at: string; text: string; image_url?: string };
+type Message = { senderId?: string; id: string; from: string; time: string; text: string; image?: string | null; created?: string };
+type Row = { user_id: string; id: string; author_name: string; created_at: string; text: string; image_url?: string };
 function message(row: Row): Message {
-  return { id: row.id, from: row.author_name || "Someone", text: row.text, image: row.image_url,
+  return { senderId:row.user_id, id: row.id, from: row.author_name || "Someone", text: row.text, image: row.image_url,
     created: row.created_at, time: new Date(row.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
 }
 

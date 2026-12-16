@@ -1416,7 +1416,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
                 {messages.length === 0 && <div className="text-zinc-400 text-center py-4">No messages yet. Say hi!</div>}
                 {messages.map((m) => (
                   <div key={m.id} className="flex gap-2">
-                    <span className="font-medium text-xs w-24 shrink-0 truncate">{m.from}</span>
+                    <span className="font-medium text-xs w-24 shrink-0 truncate">{m.senderId && m.senderId === userId ? "You" : m.from}</span>
                     <span className="min-w-0 flex-1 break-all">
                       {m.text}
                       {m.image && <img src={m.image} alt="" className="mt-1 max-h-32 rounded-lg" />}

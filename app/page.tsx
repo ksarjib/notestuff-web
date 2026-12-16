@@ -1,5 +1,7 @@
 "use client";
 
+import Discussion from "@/components/Discussion";
+import { decode } from "@/lib/thread";
 import Postcard from "@/components/Postcard";
 import { groupPosts } from "@/lib/groupPosts";
 import Notebook from "@/components/Notebook";
@@ -53,8 +55,6 @@ export default function Home() {
   const [socialPosts, setSocialPosts] = useState<any[]>([]);
   const [socialLoading, setSocialLoading] = useState(false);
   const [openComments, setOpenComments] = useState<string | null>(null);
-  const [commentText, setCommentText] = useState("");
-  const [comments, setComments] = useState<Record<string, any[]>>({});
   const [likedPosts, setLikedPosts] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState("");
   const [myDayHistory, setMyDayHistory] = useState<any[]>([]);
@@ -324,13 +324,13 @@ export default function Home() {
     const ids = posts.flatMap(p=>p.postIds);
     const [likes, replies] = await Promise.all([
       supabase.from("social_likes").select("post_id,user_id").in("post_id",ids),
-      supabase.from("social_comments").select("post_id").in("post_id",ids),
+      supabase.from("social_comments").select("post_id,text").in("post_id",ids),
     ]);
     if (version !== feedVersion.current) return;
     setLikedPosts(new Set<string>(posts.filter(p=>likes.data?.some(l=>l.user_id===userId && p.postIds.includes(l.post_id))).map(p=>p.id)));
     setSocialPosts(posts.map(p=>({...p,
       like_count:new Set(likes.data?.filter(l=>p.postIds.includes(l.post_id)).map(l=>l.user_id)).size,
-      comment_count:replies.data?.filter(r=>p.postIds.includes(r.post_id)).length || 0,
+      comment_count:replies.data?.filter(r=>p.postIds.includes(r.post_id) && "body" in decode(r.text)).length || 0,
     })));
   };
   useEffect(()=>{
@@ -358,22 +358,6 @@ export default function Home() {
     }
     loadSocialFeed();
   };
-
-  const loadComments = async (postId: string) => {
-    const { data,error } = await supabase.from("social_comments").select("*").in("post_id", related(postId)).order("created_at");
-    if(error) return alert(error.message);
-    setComments((c) => ({ ...c, [postId]: data || [] }));
-  };
-
-  const addComment = async (postId: string) => {
-    if (!userId || !commentText.trim()) return;
-    const {error}=await supabase.from("social_comments").insert({ post_id: postId, user_id: userId, text: commentText.trim() });
-    if(error) return alert(error.message);
-    setCommentText("");
-    loadComments(postId);
-    loadSocialFeed();
-  };
-
 
   const generateStory = async (period: "week" | "month") => {
     if (!userId) return;
@@ -903,7 +887,7 @@ export default function Home() {
                           <button onClick={() => toggleLike(post.id)} className={`flex items-center gap-1 hover:text-red-500 ${likedPosts.has(post.id) ? "text-red-500" : ""}`}>
                             <Heart size={16} fill={likedPosts.has(post.id) ? "currentColor" : "none"} /> {post.like_count || 0}
                           </button>
-                          <button onClick={() => { setOpenComments(openComments === post.id ? null : post.id); if (openComments !== post.id) loadComments(post.id); }} className="flex items-center gap-1 hover:text-indigo-500">
+                          <button onClick={() => { setOpenComments(openComments === post.id ? null : post.id); }} className="flex items-center gap-1 hover:text-indigo-500">
                             <MessageCircle size={16} /> {post.comment_count || 0}
                           </button>
                           <button title="Share post" onClick={async ()=>{
@@ -914,26 +898,7 @@ export default function Home() {
                             } catch(e){if((e as Error).name!=="AbortError") alert("Unable to share this post.");}
                           }} className="flex items-center gap-1 hover:text-zinc-700"><Share2 size={16} /></button>
                         </div>
-                        {openComments === post.id && (
-                          <div className="mt-3 pt-3 border-t space-y-2">
-                            {(comments[post.id] || []).map((c: any) => (
-                              <div key={c.id} className="text-sm">
-                                <span className="font-medium">{c.user_id === userId ? "You" : "Member"}</span>
-                                <span className="text-zinc-600 dark:text-zinc-400"> {c.text}</span>
-                              </div>
-                            ))}
-                            <div className="flex gap-2">
-                              <input
-                                value={commentText}
-                                onChange={(e) => setCommentText(e.target.value)}
-                                onKeyDown={(e) => e.key === "Enter" && addComment(post.id)}
-                                placeholder="Write a comment…"
-                                className="flex-1 text-sm px-2 py-1.5 border rounded-lg bg-transparent"
-                              />
-                              <button onClick={() => addComment(post.id)} className="px-3 py-1.5 text-sm rounded-lg bg-indigo-600 text-white">Post</button>
-                            </div>
-                          </div>
-                        )}
+                        {openComments === post.id && userId && <Discussion key={post.id} postId={post.id} ids={post.postIds} user={userId} name={displayName} refresh={loadSocialFeed}/>}
                       </div>
                     );
                   })}
