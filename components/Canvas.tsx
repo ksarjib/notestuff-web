@@ -92,6 +92,16 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const [saveError, setSaveError] = useState("");
   const sharedId = authorized ? currentNoteId : null;
   const { messages, setMessages, post, chatError } = useNoteChat(sharedId);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const reveal = () => {
+      const input = document.activeElement;
+      if (input?.getAttribute("aria-label") === "Chat message")
+        input.scrollIntoView({ block: "nearest" });
+    };
+    viewport?.addEventListener("resize", reveal);
+    return () => viewport?.removeEventListener("resize", reveal);
+  }, []);
   const chatList = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const list = chatList.current;
@@ -105,8 +115,9 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; type: "row" | "col"; index: number } | null>(null);
   const [elementMenu, setElementMenu] = useState<{ x: number; y: number; id: string } | null>(null);
 
+  useEffect(() => { setMounted(true); }, []);
   useEffect(() => {
-    setMounted(true);
+    if (!mounted) return;
     const updateSize = () => {
       if (containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
@@ -124,7 +135,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       ro.disconnect();
       window.removeEventListener("resize", updateSize);
     };
-  }, []);
+  }, [mounted]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
