@@ -240,11 +240,11 @@ export default function Home() {
 
   const loadMyDayHistory = async () => {
     if (!userId) return;
-    const rows=[];
+    const rows: Array<{id:string;date:string;note:string|null;template:string|null;mood:string|null}>=[];
     for(let start=0;;start+=500){
       const {data,error}=await supabase.from("my_day_posts").select("id,date,note,template,mood").eq("user_id",userId)
        .order("date",{ascending:false}).order("id").range(start,start+499);
-      if(error){dayMessage(error.message);return}
+      if(error||!data){dayMessage(error?.message||"History unavailable");return}
       rows.push(...data);
       if(data.length<500)break;
     }
@@ -344,11 +344,12 @@ export default function Home() {
     if(filter.query.trim()||filter.period!=="all"){
       for(let start=0;idsFound.length<=limit;start+=500){
         const part=await supabase.from("social_posts")
-          .select("id,title,created_at,day:content->>date,author:content->>author,note:content->>note,mood:content->>mood,design:content->>template")
+          .select("id,title,created_at,day:content->>date,author:content->>author,note:content->>note,mood:content->>mood,design:content->>template" as string)
           .order("created_at",{ascending:false}).order("id").range(start,start+499);
         if(version!==feedVersion.current)return;
-        if(part.error){setFeedError(part.error.message);setSocialLoading(false);return}
-        for(const row of part.data){
+        if(part.error||!part.data){setFeedError(part.error?.message||"Search unavailable");setSocialLoading(false);return}
+        const results = part.data as unknown as Array<{id:string;created_at:string;day?:string;title?:string;author?:string;note?:string;mood?:string;design?:string}>;
+        for(const row of results){
           if(matches(filter,String(row.day||localDay(new Date(row.created_at))),[row.title,row.author,row.note,row.mood,row.design]))idsFound.push(row.id);
         }
         if(part.data.length<500)break;
@@ -358,7 +359,7 @@ export default function Home() {
     const request=supabase.from("social_posts").select("*").order("created_at",{ascending:false}).order("id").limit(limit+1);
     const {data,error}=await (idsFound.length?request.in("id",idsFound.slice(0,limit+1)):request);
     if (version !== feedVersion.current) return;
-    if (error) { setFeedError(error.message); setSocialLoading(false); return; }
+    if (error || !data) { setFeedError(error?.message || "Feed unavailable"); setSocialLoading(false); return; }
     moreFeed(data.length>limit);
     const posts = groupPosts<any>(data.slice(0,limit));
     setSocialPosts(posts);
