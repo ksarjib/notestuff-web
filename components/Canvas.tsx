@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Stage, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
+import {autoTag} from "../lib/noteKinds";
 import Konva from "konva";
 import type { ImageFrame } from "@/lib/imageFrames";
 import useImage from "use-image";
@@ -674,7 +675,10 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
       try { await sync.current.save(payload.title); }
       catch (err) { alert(String(err)); return; }
     } else {
-      const res = await supabase.from("notes").insert(payload).select("id").single();
+      let res = await supabase.from("notes").insert({...payload,tags:[autoTag(clean)]}).select("id").single();
+      if(res.error?.code==="PGRST204" && res.error.message.includes("tags")){
+        res=await supabase.from("notes").insert(payload).select("id").single();
+      }
       error = res.error;
       if (res.data) savedId = res.data.id;
     }
