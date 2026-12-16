@@ -64,8 +64,14 @@ export default function Home() {
   const [socialLoading, setSocialLoading] = useState(false);
   const [openComments, setOpenComments] = useState<string | null>(null);
   const [likedPosts, setLikedPosts] = useState<Set<string>>(new Set());
-  const [pastFilter,filterPast]=useState(initialFilter);
-  const [feedFilter,filterFeed]=useState(initialFilter);
+  // Keep the cached shell deterministic. Resolve today's date only in the browser.
+  const [pastFilter,filterPast]=useState<ReturnType<typeof initialFilter>>({query:"",period:"all",date:""});
+  const [feedFilter,filterFeed]=useState<ReturnType<typeof initialFilter>>({query:"",period:"all",date:""});
+  useEffect(()=>{
+    const today=initialFilter();
+    filterPast(today);
+    filterFeed(today);
+  },[]);
   const [feedLimit,limitFeed]=useState(50);
   const [hasMore,moreFeed]=useState(false);
   const searchRef=useRef({filter:feedFilter,limit:feedLimit});
@@ -78,6 +84,7 @@ export default function Home() {
   const [viewingHistory, setViewingHistory] = useState<any | null>(null);
   const [newTag, setNewTag] = useState("");
   const [dayReady,readyDay]=useState(false);
+  const [dayDate,setDayDate]=useState("");
   const [dayStatus,dayMessage]=useState("");
   const dayRevision=useRef(0);
   const [displayDate, setDisplayDate] = useState("");
@@ -257,7 +264,9 @@ export default function Home() {
     readyDay(false);
     dayMessage("");
     await dayQueue.current;
-    const { data,error } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", getToday()).order("updated_at",{ascending:false}).limit(1).maybeSingle();
+    const date=getToday();
+    setDayDate(date);
+    const { data,error } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", date).order("updated_at",{ascending:false}).limit(1).maybeSingle();
     if(revision!==dayRevision.current)return;
     if(error){dayMessage("Could not load this day. Try again.");return}
     setMood(data?.mood||"neutral");
@@ -277,7 +286,7 @@ export default function Home() {
     if(!dayReady)return Promise.resolve();
     if(explicit)notify(0);
     dayMessage("Saving…");
-    const date = getToday();
+    const date = dayDate;
     const work = async () => {
       const lookup = await supabase.from("my_day_posts").select("id,shared_to_social")
         .eq("user_id",userId).eq("date",date).order("updated_at",{ascending:false}).limit(1).maybeSingle();
@@ -736,7 +745,7 @@ export default function Home() {
 
                   <div className="text-xs mb-2" role="status">{dayStatus}</div>
                   {snack>0 && <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] rounded-full shadow-xl bg-zinc-950 text-white text-sm py-3 px-5 whitespace-nowrap"><span className="text-emerald-300 mr-2">✓</span>Day saved</div>}
-                  {dayReady?<Studio saveDay={()=>void saveMyDay({},true)} date={getToday()} shared={shareToSocial}
+                  {dayReady?<Studio saveDay={()=>void saveMyDay({},true)} date={dayDate} shared={shareToSocial}
                     value={{mood,note:dayNote,image:dayImage,template:postcardTemplate}}
                     update={(patch,save=true)=>{
                       if(patch.mood!==undefined)setMood(patch.mood);
