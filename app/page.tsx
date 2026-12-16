@@ -2,7 +2,7 @@
 
 import Discussion from "@/components/Discussion";
 import { decode } from "@/lib/thread";
-import {unpack} from "@/lib/day";
+import {unpack,currentMedia,historyOf,archiveDay,type Version} from "@/lib/day";
 import PostSearch from "@/components/PostSearch";
 import {matches,initialFilter,localDay} from "@/lib/postSearch";
 import Postcard, {Studio} from "@/components/Postcard";
@@ -87,6 +87,10 @@ export default function Home() {
   const [viewingHistory, setViewingHistory] = useState<any | null>(null);
   const [newTag, setNewTag] = useState("");
   const [dayReady,readyDay]=useState(false);
+  const [versions,setVersions]=useState<Version[]>([]);
+  const [previewVersion,preview]=useState<Version|null>(null);
+  const jumpDate=useRef("");
+  const dayTop=useRef<HTMLDivElement>(null);
   const [dayDate,setDayDate]=useState("");
   const [dayStatus,dayMessage]=useState("");
   const dayRevision=useRef(0);
@@ -167,7 +171,7 @@ export default function Home() {
 
   useEffect(() => {
     if (space === "myday" && userId) {
-      loadMyDay();
+      void loadMyDay(jumpDate.current||getToday());jumpDate.current="";
       loadMyDayHistory();
     }
   }, [space, userId]);
@@ -259,20 +263,21 @@ export default function Home() {
     setMyDayHistory(rows);
   };
 
-  const loadMyDay = async () => {
+  const loadMyDay = async (date=getToday()) => {
     if (!userId) return;
     const revision=++dayRevision.current;
     readyDay(false);
     dayMessage("");
     await dayQueue.current;
-    const date=getToday();
-    setDayDate(date);
+    setDayDate(date);setVersions([]);preview(null);setShareToSocial(false);
+    dayTop.current?.scrollIntoView({block:"start"});
     const { data,error } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", date).order("updated_at",{ascending:false}).limit(1).maybeSingle();
     if(revision!==dayRevision.current)return;
     if(error){dayMessage("Could not load this day. Try again.");return}
     setMood(data?.mood||"neutral");
     setDayNote(data?.note||"");
-    setDayImage(data?.image_url||null);
+    setVersions(historyOf(data?.image_url));
+    setDayImage(currentMedia(data?.image_url||null));
     setPostcardTemplate(data?.template||"cool");
     setShareToSocial(!!data?.shared_to_social);
     readyDay(true);
@@ -289,7 +294,7 @@ export default function Home() {
     dayMessage("Saving…");
     const date = dayDate;
     const work = async () => {
-      const lookup = await supabase.from("my_day_posts").select("id,shared_to_social")
+      const lookup = await supabase.from("my_day_posts").select("id,shared_to_social,mood,note,template,image_url,updated_at")
         .eq("user_id",userId).eq("date",date).order("updated_at",{ascending:false}).limit(1).maybeSingle();
       if (lookup.error) throw lookup.error;
       const old = lookup.data;
@@ -299,11 +304,15 @@ export default function Home() {
         template:override?.template ?? postcardTemplate,
         shared_to_social:!!old?.shared_to_social, updated_at:new Date().toISOString(),
       };
-      const saved = await (old ? supabase.from("my_day_posts").update(payload).eq("id",old.id)
-        : supabase.from("my_day_posts").insert(payload)).select("id").single();
+      const archived=archiveDay(old,payload);
+      const stored={...payload,image_url:archived};
+      const mutation=old?supabase.from("my_day_posts").update(stored).eq("id",old.id):null;
+      const saved = await (mutation ? (old?.updated_at?mutation.eq("updated_at",old.updated_at):mutation.is("updated_at",null))
+        : supabase.from("my_day_posts").insert(stored)).select("id").single();
       if (saved.error) throw saved.error;
       const source = saved.data.id;
-      const shared = override?.shared ?? payload.shared_to_social;
+      setVersions(historyOf(archived));
+      const shared = override?.shared;
       if (shared || override?.shared === false) {
         const match = () => supabase.from("social_posts").select("id").eq("user_id",userId)
           .eq("type","myday").eq("source_id",source);
@@ -318,7 +327,7 @@ export default function Home() {
         ids.push(...legacy.data.map(row=>row.id));
         if (shared) {
           const post = {user_id:userId,source_id:source,type:"myday",title:"My Day",
-            content:{note:payload.note,mood:payload.mood,template:payload.template,author:displayName,day:payload.image_url,date},
+            content:{note:payload.note,mood:payload.mood,template:payload.template,author:displayName,day:currentMedia(payload.image_url),date},
             image_url:unpack(payload.image_url).photos[0]||null};
           const result = await (ids.length ? supabase.from("social_posts").update(post).eq("id",ids[0])
             : supabase.from("social_posts").insert(post)).select("id").single();
@@ -520,7 +529,7 @@ export default function Home() {
     await supabase.auth.signOut();
     setResolved(false);
     setSaveTitle("Untitled Note");
-    notify(0);filterFeed(initialFilter());filterPast(initialFilter());limitFeed(50);
+    setVersions([]);preview(null);jumpDate.current="";notify(0);filterFeed(initialFilter());filterPast(initialFilter());limitFeed(50);
     dayRevision.current++;readyDay(false);setMyDayHistory([]);setViewingHistory(null);
     setSocialPosts([]); setDayNote(""); setDayImage(null); setShareToSocial(false);
     window.history.replaceState({}, "", window.location.pathname);
@@ -728,7 +737,7 @@ export default function Home() {
         <main className="flex-1 min-h-0 overflow-hidden relative">
           {creatingFolder!==null && <TemplatePicker close={()=>pickTemplate(null)} create={handleNewNote}/>}
           {space === "notes" && view === "notes" && (
-            <Notebook key={categoryFilter||"home"} kind={categoryFilter} clear={()=>chooseCategory(null)} notes={notes} loading={notesLoading} tag={addTagToNote}
+            <Notebook key={categoryFilter||"home"} kind={categoryFilter} choose={chooseCategory} clear={()=>chooseCategory(null)} notes={notes} loading={notesLoading} tag={addTagToNote}
               create={async folder=>pickTemplate(folder)}
               open={openLibraryNote}/>
           )}
@@ -749,13 +758,16 @@ export default function Home() {
             <div className="h-full overflow-auto bg-zinc-100 dark:bg-zinc-950 flex justify-center p-4 md:p-8">
               <div className="w-full max-w-lg">
                 <div className="mb-3">
-                  <p className="text-xs text-zinc-500">My Day{displayDate ? ` · ${displayDate}` : ""}</p>
-                  <h2 className="text-xl font-bold tracking-tight">Daily Postcard</h2>
+                  <div ref={dayTop} className="flex items-center justify-between">
+                    <h2 className="text-xl font-bold tracking-tight">My Day</h2>
+                    {dayReady&&<span className="text-xs text-zinc-500">{dayDate===getToday()?displayDate:dayDate}</span>}
+                  </div>
+                  {dayReady&&dayDate!==getToday()&&<button className="text-sm text-indigo-500 mt-2" onClick={()=>void loadMyDay()}>Back to today</button>}
                 </div>
 
                   <div className="text-xs mb-2" role="status">{dayStatus}</div>
                   {snack>0 && <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] rounded-full shadow-xl bg-zinc-950 text-white text-sm py-3 px-5 whitespace-nowrap"><span className="text-emerald-300 mr-2">✓</span>Day saved</div>}
-                  {dayReady?<Studio saveDay={()=>void saveMyDay({},true)} date={dayDate} shared={shareToSocial}
+                  {dayReady?<Studio key={dayDate} saveDay={()=>void saveMyDay({},true)} date={dayDate} shared={shareToSocial}
                     value={{mood,note:dayNote,image:dayImage,template:postcardTemplate}}
                     update={(patch,save=true)=>{
                       if(patch.mood!==undefined)setMood(patch.mood);
@@ -763,7 +775,7 @@ export default function Home() {
                       if(patch.image!==undefined)setDayImage(patch.image);
                       if(patch.note!==undefined)setDayNote(patch.note);
                       if(save)void saveMyDay(patch);else dayMessage("Editing…");
-                    }}/>:dayStatus?<button onClick={loadMyDay}>Retry</button>:<p>Loading postcard…</p>}
+                    }}/>:dayStatus?<button onClick={()=>void loadMyDay(dayDate)}>Retry</button>:<p>Loading postcard…</p>}
 
                   {/* Share toggle */}
                   <div className="mt-3 py-4 border-y border-zinc-200 dark:border-zinc-700 flex items-center justify-between">
@@ -785,6 +797,31 @@ export default function Home() {
                     </button>
                   </div>
 
+                <div className="text-xs mt-2 mb-4 leading-5 text-slate-500 dark:text-zinc-400">
+                 {shareToSocial?<><p className="text-amber-700 dark:text-amber-300">Others can see your last shared version. Edits and restored versions stay private until you update Social.</p>
+                 <button className="font-semibold text-indigo-500 py-2" disabled={publishing||!dayReady} onClick={()=>setShowShareConfirm(true)}>Update Social</button></>:
+                 "Private by default. Sharing makes your post, photos and location visible to others on Social."}
+                </div>
+                {dayReady&&<details className="py-3 border-y border-slate-200 dark:border-zinc-700">
+                 <summary className="cursor-pointer font-medium text-sm">Version history · {versions.length}</summary>
+                 {!versions.length&&<p className="text-xs py-2">Earlier versions will appear here after you edit a saved day.</p>}
+                 <div className="max-h-60 overflow-auto">{versions.map((v,i)=><button key={i} className="block text-left w-full py-3 text-sm border-b border-slate-100 dark:border-zinc-700" onClick={()=>preview(v)}>
+                  <span className="text-xs opacity-70">{new Date(v.updated_at).toLocaleString()} · {v.mood}</span>
+                  <span className="block truncate">{v.note||v.template}</span>
+                 </button>)}</div>
+                </details>}
+                {previewVersion&&<div className="fixed inset-0 z-[80] bg-black/50 grid place-items-center p-4">
+                 <section role="dialog" aria-label="Previous version" className="rounded-2xl p-5 bg-white dark:bg-zinc-900 w-full max-w-lg max-h-[90dvh] overflow-auto">
+                  <p>{new Date(previewVersion.updated_at).toLocaleString()}</p>
+                  <Postcard {...previewVersion} date={dayDate} image={previewVersion.image_url}/>
+                  <p className="text-sm mb-4">Restoring keeps the current version in history. Social stays unchanged.</p>
+                  <div className="flex justify-between"><button onClick={()=>preview(null)}>Cancel</button>
+                   <button className="rounded-xl px-4 py-2 bg-indigo-600 text-white" onClick={()=>{
+                    const v=previewVersion;preview(null);setMood(v.mood);setDayImage(v.image_url);setDayNote(v.note);setPostcardTemplate(v.template);
+                    void saveMyDay({note:v.note,mood:v.mood,image:v.image_url,template:v.template},true);
+                   }}>Restore version</button></div>
+                 </section>
+                </div>}
                 <details className="py-3 border-b">
                   <summary className="cursor-pointer text-sm font-medium">Weekly & monthly stories</summary>
                   <div className="flex gap-2 mb-3">
@@ -823,7 +860,8 @@ export default function Home() {
                   <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setViewingHistory(null)}>
                     <div className="bg-white dark:bg-zinc-900 rounded-2xl p-5 max-w-sm w-full mx-4 max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
                       <div className="text-sm text-zinc-500 mb-1">{viewingHistory.date}</div>
-                      <Postcard {...viewingHistory} image={viewingHistory.image_url}/>
+                      <Postcard {...viewingHistory} image={currentMedia(viewingHistory.image_url)}/>
+                      <button className="w-full rounded-xl py-2 bg-indigo-600 text-white mb-2" onClick={()=>{setViewingHistory(null);void loadMyDay(viewingHistory.date)}}>Edit day & photos</button>
                       <button onClick={() => setViewingHistory(null)} className="w-full py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-sm">Close</button>
                     </div>
                   </div>
@@ -869,6 +907,7 @@ export default function Home() {
                           <div className="-mx-4">
                             <Postcard template={post.content?.template} note={post.content?.note}
                               mood={post.content?.mood} date={post.content?.date} weather={post.content?.weather} image={post.content?.day||post.image_url}/>
+                            {post.user_id===userId&&<button className="mx-4 text-sm font-medium text-indigo-500" onClick={()=>{jumpDate.current=post.content?.date||post.created_at.slice(0,10);setSpace("myday")}}>Edit day & photos</button>}
                           </div>
                         ) : <>
                           {post.title && <p className="text-sm font-medium mb-2">{post.title}</p>}
@@ -938,7 +977,7 @@ export default function Home() {
           <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-semibold mb-2">Share to Social?</h3>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-5">
-              This will make your My Day postcard visible to everyone who can access Social. Are you sure you want to share it?
+              Your current post will be visible to others on Social, including your photos, signature and any location you added. Previous versions stay private. Continue?
             </p>
             <div className="flex gap-2">
               <button
