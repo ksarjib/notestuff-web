@@ -7,7 +7,7 @@ import { groupPosts } from "@/lib/groupPosts";
 import Notebook from "@/components/Notebook";
 import { useState, useEffect, useRef } from "react";
 import Canvas from "@/components/Canvas";
-import { Menu, X, LogOut, Download, Trash2, FilePlus, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Settings, User, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
+import { Menu, X, LogOut, Download, Trash2, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Settings, User, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
 type NoteSummary = { id: string; title: string; updated_at: string; canvas_data?: any; tags?: string[] };
@@ -533,7 +533,7 @@ export default function Home() {
   }
 
   const spaces = [
-    { id: "notes" as Space, label: "Notes", icon: StickyNote },
+    { id: "notes" as Space, label: "My Notes", icon: FolderOpen },
     { id: "myday" as Space, label: "My Day", icon: Sun },
     { id: "social" as Space, label: "Social", icon: Users },
   ];
@@ -555,7 +555,7 @@ export default function Home() {
             return (
               <button
                 key={s.id}
-                onClick={() => go(() => { setSpace(s.id); if (s.id === "notes") setView("canvas"); })}
+                onClick={() => go(() => { setSpace(s.id); if (s.id === "notes") { setView("notes"); loadNotesList(); } })}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition ${active ? "bg-indigo-600 text-white" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}
               >
                 <Icon size={18} />
@@ -617,16 +617,6 @@ export default function Home() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {space === "notes" && view === "canvas" && (
-              <>
-                <button onClick={handleNewNote} className="hidden sm:flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:text-indigo-300">
-                  <FilePlus size={14} /> New
-                </button>
-                <button onClick={() => go(() => { setView("notes"); loadNotesList(); })} className="inline-flex items-center shrink-0 whitespace-nowrap gap-1.5 px-2 py-2 font-medium text-sm rounded-lg text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950" title="My Notes">
-                  <FolderOpen size={23} /> My Notes
-                </button>
-              </>
-            )}
             <div className="hidden lg:block max-w-28 truncate text-sm text-zinc-500">{user}</div>
           </div>
         </header>
@@ -644,18 +634,11 @@ export default function Home() {
                 {spaces.map((s) => {
                   const Icon = s.icon;
                   return (
-                    <button key={s.id} onClick={() => go(() => { setSpace(s.id); setMenuOpen(false); if (s.id === "notes") setView("canvas"); })} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
+                    <button key={s.id} onClick={() => go(() => { setSpace(s.id); setMenuOpen(false); if (s.id === "notes") { setView("notes"); loadNotesList(); } })} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
                       <Icon size={18} /> {s.label}
                     </button>
                   );
                 })}
-                <div className="border-t my-2" />
-                <button onClick={handleNewNote} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
-                  <FilePlus size={18} /> New Note
-                </button>
-                <button onClick={() => go(() => { setView("notes"); setSpace("notes"); setMenuOpen(false); loadNotesList(); })} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
-                  <FolderOpen size={18} /> My Notes
-                </button>
               </div>
               <div className="p-3 border-t">
                 <button onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 text-left">
@@ -917,7 +900,7 @@ export default function Home() {
             return (
               <button
                 key={s.id}
-                onClick={() => go(() => { setSpace(s.id); if (s.id === "notes") setView("canvas"); })}
+                onClick={() => go(() => { setSpace(s.id); if (s.id === "notes") { setView("notes"); loadNotesList(); } })}
                 className={`flex flex-col items-center gap-0.5 px-4 py-1 text-xs ${active ? "text-indigo-600" : "text-zinc-500"}`}
               >
                 <Icon size={22} />
