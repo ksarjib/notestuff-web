@@ -1,9 +1,10 @@
 "use client";
-import {useState,useRef,useEffect,type ReactNode} from "react";
+import {useId,useState,useRef,useEffect,type ReactNode} from "react";
 import {tracks,moods,pack,unpack,photo,type Extras} from "../lib/day";
-import {Camera,Images,FolderOpen,Frown,Meh,Smile,Angry,Palette,Music,Sticker,SlidersHorizontal} from "lucide-react";
+import {Ellipsis,Save,Camera,Images,FolderOpen,Frown,Meh,Smile,Angry,Palette,Music,Sticker,SlidersHorizontal} from "lucide-react";
 
 const styles=[
+ ["stamp","Stamp","#1e40af","#eff6ff","✉","Georgia, serif"],
  ["cool","Coastal","#153961","linear-gradient(145deg,#e0f5ff,#a7d8f7)","☼","sans-serif"],
  ["metal","Metal","#fafafa","repeating-linear-gradient(120deg,#191a1c,#45484c 2px,#202328 5px)","✠","Impact, fantasy"],
  ["vintage","Vintage","#653a21","radial-gradient(ellipse at center,#fff1cd,#e8c89a)","✉","Georgia, serif"],
@@ -61,13 +62,64 @@ type Props={template?:string;note?:string;image?:string|null;mood?:string;weathe
  onEdit?:(text:string)=>void;onSave?:()=>void;change?:(value:Extras,save?:boolean)=>void};
 export default function Postcard({template,note="",image,mood,weather,date,onEdit,onSave,change}:Props){
  const d=unpack(image);
- const [,name,color,background,mark,fontFamily]=styles.find(s=>s[0]===template)||styles[0];
+ const [,name,color,background,mark,fontFamily]=styles.find(s=>s[0]===template)||styles[1];
  const [full,view]=useState<string>();
  const board=useRef<HTMLDivElement>(null);
+ const clip="stamp"+useId().replace(/[^a-z0-9_-]/gi,"");
+ const holder=useRef<HTMLDivElement>(null);
+ const [layout,resize]=useState({scale:1,height:0});
+ useEffect(()=>{
+   const box=holder.current,card=board.current;
+   if(!box||!card)return;
+   const measure=()=>{
+     const scale=box.clientWidth/420,height=Math.ceil(card.offsetHeight*scale);
+     if(scale>0)resize(old=>old.scale===scale&&old.height===height?old:{scale,height});
+   };
+   const observer=new ResizeObserver(measure);
+   observer.observe(box);observer.observe(card);measure();
+   return ()=>observer.disconnect();
+ },[]);
  const drag=useRef<number|null>(null);
  const frame=template==="metal"?"ridge":template==="vintage"?"double":template==="film"?"dashed":"solid";
  return <div className="my-3">
-  <div ref={board} style={{color,background,fontFamily,borderStyle:frame,borderWidth:frame==="solid"?1:5,borderColor:color+"55",borderRadius:template==="film"?3:18}} className="relative p-4 overflow-hidden shadow-sm">
+  {template==="stamp" && (<svg width="0" height="0" className="absolute">
+        <defs>
+          <clipPath id={clip} clipPathUnits="objectBoundingBox">
+            <path d="M0.04,0.02 
+              Q0.06,0 0.08,0.02 Q0.10,0 0.12,0.02 Q0.14,0 0.16,0.02 Q0.18,0 0.20,0.02 
+              Q0.22,0 0.24,0.02 Q0.26,0 0.28,0.02 Q0.30,0 0.32,0.02 Q0.34,0 0.36,0.02 
+              Q0.38,0 0.40,0.02 Q0.42,0 0.44,0.02 Q0.46,0 0.48,0.02 Q0.50,0 0.52,0.02 
+              Q0.54,0 0.56,0.02 Q0.58,0 0.60,0.02 Q0.62,0 0.64,0.02 Q0.66,0 0.68,0.02 
+              Q0.70,0 0.72,0.02 Q0.74,0 0.76,0.02 Q0.78,0 0.80,0.02 Q0.82,0 0.84,0.02 
+              Q0.86,0 0.88,0.02 Q0.90,0 0.92,0.02 Q0.94,0 0.96,0.02 
+              L0.98,0.04 
+              Q1,0.06 0.98,0.08 Q1,0.10 0.98,0.12 Q1,0.14 0.98,0.16 Q1,0.18 0.98,0.20 
+              Q1,0.22 0.98,0.24 Q1,0.26 0.98,0.28 Q1,0.30 0.98,0.32 Q1,0.34 0.98,0.36 
+              Q1,0.38 0.98,0.40 Q1,0.42 0.98,0.44 Q1,0.46 0.98,0.48 Q1,0.50 0.98,0.52 
+              Q1,0.54 0.98,0.56 Q1,0.58 0.98,0.60 Q1,0.62 0.98,0.64 Q1,0.66 0.98,0.68 
+              Q1,0.70 0.98,0.72 Q1,0.74 0.98,0.76 Q1,0.78 0.98,0.80 Q1,0.82 0.98,0.84 
+              Q1,0.86 0.98,0.88 Q1,0.90 0.98,0.92 Q1,0.94 0.98,0.96 
+              L0.96,0.98 
+              Q0.94,1 0.92,0.98 Q0.90,1 0.88,0.98 Q0.86,1 0.84,0.98 Q0.82,1 0.80,0.98 
+              Q0.78,1 0.76,0.98 Q0.74,1 0.72,0.98 Q0.70,1 0.68,0.98 Q0.66,1 0.64,0.98 
+              Q0.62,1 0.60,0.98 Q0.58,1 0.56,0.98 Q0.54,1 0.52,0.98 Q0.50,1 0.48,0.98 
+              Q0.46,1 0.44,0.98 Q0.42,1 0.40,0.98 Q0.38,1 0.36,0.98 Q0.34,1 0.32,0.98 
+              Q0.30,1 0.28,0.98 Q0.26,1 0.24,0.98 Q0.22,1 0.20,0.98 Q0.18,1 0.16,0.98 
+              Q0.14,1 0.12,0.98 Q0.10,1 0.08,0.98 Q0.06,1 0.04,0.98 
+              L0.02,0.96 
+              Q0,0.94 0.02,0.92 Q0,0.90 0.02,0.88 Q0,0.86 0.02,0.84 Q0,0.82 0.02,0.80 
+              Q0,0.78 0.02,0.76 Q0,0.74 0.02,0.72 Q0,0.70 0.02,0.68 Q0,0.66 0.02,0.64 
+              Q0,0.62 0.02,0.60 Q0,0.58 0.02,0.56 Q0,0.54 0.02,0.52 Q0,0.50 0.02,0.48 
+              Q0,0.46 0.02,0.44 Q0,0.42 0.02,0.40 Q0,0.38 0.02,0.36 Q0,0.34 0.02,0.32 
+              Q0,0.30 0.02,0.28 Q0,0.26 0.02,0.24 Q0,0.22 0.02,0.20 Q0,0.18 0.02,0.16 
+              Q0,0.14 0.02,0.12 Q0,0.12 0.02,0.10 Q0,0.08 0.02,0.06 Q0,0.04 0.02,0.02 Z" />
+          </clipPath>
+        </defs>
+      </svg>)}
+  <div ref={holder} className="relative overflow-hidden" style={{height:layout.height||220}}>
+  <div ref={board} style={{width:420,transformOrigin:"top left",transform:"scale("+layout.scale+")",
+   ...(template==="stamp"?{clipPath:"url(#"+clip+")",padding:28,boxShadow:"inset 0 0 0 19px #bfdbfe"}:{}),
+   color,background,fontFamily,borderStyle:frame,borderWidth:frame==="solid"?1:5,borderColor:color+"55",borderRadius:template==="film"?3:18}} className="relative p-4 overflow-hidden shadow-sm">
    <div className="flex items-center justify-between gap-3 mb-3 text-xs uppercase tracking-widest">
     <span>{mark} {mood}</span><span>{date||name}</span>
    </div>
@@ -76,7 +128,10 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
      <img alt={"Photo "+(i+1)} src={src} loading="lazy" className="w-full object-cover" style={{aspectRatio:d.photos.length===1?"4/3":i===0&&d.photos.length%2?"2/1":"1",borderRadius:template==="film"?0:8}}/>
     </button>)}
    </div>}
-   {onEdit?<textarea aria-label="My Day message" className="block w-full min-h-28 bg-transparent text-lg leading-relaxed placeholder:text-current placeholder:opacity-60" style={{color}} placeholder="What made today yours?" value={note} onChange={e=>onEdit(e.target.value)} onBlur={onSave}/>:<p className="text-lg whitespace-pre-wrap break-words">{note}</p>}
+   <div className="relative min-h-28 text-lg leading-relaxed whitespace-pre-wrap break-words">
+    <p style={{visibility:onEdit?"hidden":"visible"}}>{note+"\u200b"}</p>
+    {onEdit&&<textarea aria-label="My Day message" className="absolute inset-0 w-full h-full resize-none overflow-hidden bg-transparent p-0 border-0 placeholder:text-current placeholder:opacity-60" style={{color,font:"inherit",lineHeight:"inherit",overflowWrap:"break-word"}} placeholder="What made today yours?" value={note} onChange={e=>onEdit(e.target.value)} onBlur={onSave}/>}
+   </div>
    {d.signature && <p style={{fontFamily:"cursive"}} className="text-right text-xl break-words">— {d.signature}</p>}
    <div className="flex justify-between items-center flex-wrap text-xs gap-2 mt-2">
     <span>{[d.weather||weather,d.place].filter(Boolean).join(" · ")}</span>
@@ -91,6 +146,7 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
      change?.({...d,stickers:d.stickers.map((a,j)=>j===i?{...a,x:pos((e.clientX-r.left)/r.width),y:pos((e.clientY-r.top)/r.height)}:a)},false);
     }} onLostPointerCapture={()=>{if(drag.current===i){drag.current=null;onSave?.()}}}>{s.icon}</span>)}
   </div>
+  </div>
   {full && <div role="dialog" aria-label="Photo viewer" className="fixed inset-0 z-[90] bg-black/95 flex items-center justify-center" onClick={e=>{e.stopPropagation();view(undefined)}}>
    <button autoFocus onKeyDown={e=>{if(e.key==="Escape")view(undefined)}} className="absolute right-4 top-4 text-white p-3">Close ×</button>
    <img alt="Full photo" src={full} className="max-h-[92dvh] max-w-full object-contain"/>
@@ -99,7 +155,7 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
 }
 
 type Day={mood:string;template:string;note:string;image:string|null};
-export function Studio({value,update,date,shared}:{value:Day;update:(patch:Partial<Day>,save?:boolean)=>void;date:string;shared:boolean}){
+export function Studio({value,update,date,shared,saveDay}:{saveDay:()=>void;value:Day;update:(patch:Partial<Day>,save?:boolean)=>void;date:string;shared:boolean}){
  const {mood,template,image}=value;
  const d=unpack(image);
  const change=(data:Extras,save=true)=>update({image:pack(data)},save);
@@ -129,23 +185,31 @@ export function Studio({value,update,date,shared}:{value:Day;update:(patch:Parti
  const selected="bg-indigo-600 text-white border-indigo-600";
  const group=category||moods.find(m=>m.toLowerCase()===mood)||(mood==="angry"?"Energetic":"Peaceful");
  const [panel,open]=useState("");
+ const [more,showMore]=useState(false);
+ const extras=["Peaceful","Creative","Focused","Romantic","Energetic","Reflective"];
+ const other=extras.find(label=>label.toLowerCase()===mood);
+ const tones=["#3663b6","#64748b","#b45309","#c43746"];
  const feelings=[["Sad",Frown],["Neutral",Meh],["Happy",Smile],["Angry",Angry]] as const;
  const tools=[["Photos",Images],["Design",Palette],["Music",Music],["Stickers",Sticker],["Details",SlidersHorizontal]] as const;
  return <div className="space-y-3 text-sm">
   {shared && <p className="text-xs text-amber-700 dark:text-amber-300">Shared to Social · Changes are visible to others.</p>}
   <div className="flex items-center justify-between">
    <span className="font-medium">Mood</span>
-   <button type="button" className="text-xs font-medium text-indigo-600 dark:text-indigo-300 py-1" onClick={()=>update({})}>Save day</button>
+   <button type="button" onMouseDown={e=>e.preventDefault()} disabled={busy} className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-violet-600 shadow-md shadow-indigo-500/20 hover:brightness-110 active:scale-95 disabled:opacity-50" onClick={saveDay}><Save size={16}/>Save day</button>
   </div>
-  <div role="group" aria-label="Mood" className="grid grid-cols-4 gap-1 rounded-2xl bg-black/5 dark:bg-white/5 p-1">
-   {feelings.map(([label,Icon])=>{
-    const id=label.toLowerCase();
-    return <button type="button" key={id} aria-pressed={mood===id} onClick={()=>update({mood:id})}
-     className={"flex flex-col items-center gap-1 rounded-xl py-2 text-xs font-medium "+(mood===id?"bg-white text-indigo-700 shadow-sm dark:bg-zinc-700 dark:text-indigo-200":"text-zinc-600 dark:text-zinc-300")}>
-     <Icon size={22} strokeWidth={1.7}/>{label}
+  <div role="group" aria-label="Mood" className="grid grid-cols-5 gap-1">
+   {feelings.map(([label,Icon],i)=>{
+    const id=label.toLowerCase(),active=mood===id;
+    return <button type="button" key={id} aria-pressed={active} onClick={()=>{showMore(false);update({mood:id})}}
+     className="flex flex-col items-center gap-1.5 rounded-2xl py-2 text-xs transition active:scale-95" style={{background:active?tones[i]+"20":undefined,fontWeight:active?700:400}}>
+     <span className="rounded-full p-2" style={{background:active?tones[i]:"#fafafa",color:active?"white":tones[i]}}><Icon size={24} strokeWidth={1.8}/></span>{label}
     </button>
    })}
+   <button type="button" aria-label="More moods" aria-expanded={more} onClick={()=>showMore(!more)} className={"flex flex-col items-center gap-1.5 rounded-2xl py-2 text-xs "+(other||more?"bg-indigo-500/15 font-semibold":"")}>
+    <span className="rounded-full p-2 bg-indigo-500/10"><Ellipsis size={24}/></span><span className="max-w-full truncate">{other||"More"}</span>
+   </button>
   </div>
+  {more&&<div className="grid grid-cols-3 gap-1 rounded-xl border p-2">{extras.map(label=><button key={label} aria-pressed={label===other} className={"rounded-lg text-xs py-2 "+(other===label?selected:"hover:bg-indigo-500/10")} onClick={()=>{update({mood:label.toLowerCase()});showMore(false)}}>{label}</button>)}</div>}
   <Postcard {...value} date={date} change={change} onEdit={note=>update({note},false)} onSave={()=>update({})}/>
   <div role="group" aria-label="Customize postcard" className="grid grid-cols-5 gap-0.5">
    {tools.map(([name,Icon])=><button type="button" key={name} aria-expanded={panel===name}
@@ -174,7 +238,7 @@ export function Studio({value,update,date,shared}:{value:Day;update:(patch:Parti
   </>}
   {panel==="Design" &&
   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">{styles.map(([id,name,color,background,mark,fontFamily])=>
-   <button key={id} type="button" aria-pressed={template===id} onClick={()=>update({template:id})} style={{background,color,fontFamily}} className={"rounded-lg h-16 border text-sm "+(id===template?"ring-2 ring-offset-1 ring-indigo-500":"")}>
+   <button key={id} type="button" aria-pressed={template===id} onClick={()=>update({template:id})} style={{background,color,fontFamily,...(id==="stamp"?{border:"4px dotted #93c5fd"}:{})}} className={"rounded-lg h-16 border text-sm "+(id===template?"ring-2 ring-offset-1 ring-indigo-500":"")}>
     <span className="block text-xl">{mark}</span>{name}
    </button>)}</div>
   }
