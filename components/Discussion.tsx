@@ -1,3 +1,4 @@
+import {useBack} from "../lib/useBack";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildThread, emoji, encode, type Item, type Row } from "@/lib/thread";
 import { supabase } from "@/lib/supabase";
@@ -12,6 +13,7 @@ export default function Discussion({postId,ids,user,name,refresh}:Props) {
   const [hidden,hide] = useState<Set<string>>(new Set());
   const [busy,setBusy] = useState(false);
   const [error,fail] = useState("");
+  useBack(!!reply||!!picker,()=>picker?pick(undefined):setReply(undefined),7);
   const [revision,reload] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const key = ids.join(",");
