@@ -4,7 +4,7 @@ export const tracks=[
  ["Clear Lines","Quiet Drive"],["First Dance","Rose Window"],["Fast Lane","Pulse"],["After Rain","Old Letters"]
 ].flatMap((pair,i)=>pair.map((name,j)=>({name,mood:moods[i],id:i*2+j})));
 export type Sticker={icon:string;x:number;y:number};
-export type Extras={photos:string[];stickers:Sticker[];song:number|null;signature:string;place:string;weather:string};
+export type Extras={colors?:Record<string,string>;photos:string[];stickers:Sticker[];song:number|null;signature:string;place:string;weather:string};
 export const emptyDay=():Extras=>({photos:[],stickers:[],song:null,signature:"",place:"",weather:""});
 export function unpack(raw?:string|null):Extras{
  const blank=emptyDay();
@@ -13,7 +13,8 @@ export function unpack(raw?:string|null):Extras{
  try{
   const d=JSON.parse(raw.slice(6));
   const str=(x:unknown)=>typeof x==="string"?x:"";
-  return {photos:Array.isArray(d.photos)?d.photos.filter((p:unknown)=>str(p).match(/^(https?:\/\/|data:image\/)/i)).slice(0,8):[],
+  const colors=Object.fromEntries(Object.entries(d.colors||{}).filter(([key,val])=>/^[a-z]+$/.test(key)&&/^#[0-9a-f]{6}$/i.test(String(val))));
+  return {...(Object.keys(colors).length?{colors}:{}),photos:Array.isArray(d.photos)?d.photos.filter((p:unknown)=>str(p).match(/^(https?:\/\/|data:image\/)/i)).slice(0,8):[],
     stickers:Array.isArray(d.stickers)?d.stickers.filter((s:Sticker)=>s&&typeof s.icon==="string"&&Number.isFinite(s.x)&&Number.isFinite(s.y)).slice(0,12):[],
     signature:str(d.signature),place:str(d.place),weather:str(d.weather),song:Number.isInteger(d.song)&&tracks[d.song]?d.song:null};
  }catch{return blank}
@@ -36,4 +37,33 @@ export async function photo(file:File){
   }
   throw Error("Cannot encode photo");
  }finally{URL.revokeObjectURL(url)}
+}
+
+export type Version={note:string;mood:string;template:string;image_url:string|null;updated_at:string};
+export function currentMedia(raw:string|null):string|null{
+ if(!raw?.startsWith("day:1:"))return raw;
+ return pack(unpack(raw));
+}
+export function historyOf(raw:string|null):Version[]{
+ if(!raw?.startsWith("day:1:"))return [];
+ const data=JSON.parse(raw.slice(6));
+ return (data.versions||[]).map((v:Version&{media?:number[]})=>{
+  const {media,...fields}=v;
+  const photos=(media||[]).map(i=>i<data.photos.length?data.photos[i]:data.archive[i-data.photos.length]);
+  return {...fields,image_url:pack({...unpack(v.image_url),photos})};
+ });
+}
+export function archiveDay(old:Version|null,next:Version):string|null{
+ if(!old)return next.image_url;
+ const prior=historyOf(old.image_url);
+ const snapshot={note:old.note||"",template:old.template||"cool",mood:old.mood||"neutral",updated_at:old.updated_at,image_url:currentMedia(old.image_url)};
+ const same=snapshot.note===next.note&&snapshot.template===next.template&&snapshot.mood===next.mood&&snapshot.image_url===currentMedia(next.image_url);
+ if(same)return old.image_url;
+ const current=unpack(next.image_url),pool=[...current.photos];
+ const versions=[snapshot,...prior].map(v=>{
+  const {photos,...rest}=unpack(v.image_url);
+  const media=photos.map(src=>{const i=pool.indexOf(src);return i>=0?i:pool.push(src)-1});
+  return {...v,media,image_url:pack({...rest,photos:[]})};
+ });
+ return "day:1:"+JSON.stringify({...current,versions,archive:pool.slice(current.photos.length)});
 }
