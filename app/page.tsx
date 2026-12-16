@@ -2,7 +2,8 @@
 
 import Discussion from "@/components/Discussion";
 import { decode } from "@/lib/thread";
-import Postcard from "@/components/Postcard";
+import {unpack} from "@/lib/day";
+import Postcard, {Studio} from "@/components/Postcard";
 import { groupPosts } from "@/lib/groupPosts";
 import type { Seed } from "@/lib/templates";
 import TemplatePicker from "@/components/TemplatePicker";
@@ -55,7 +56,7 @@ export default function Home() {
   const [settings, showSettings] = useState(false);
   const [profileName, editName] = useState("");
   const [showShareConfirm, setShowShareConfirm] = useState(false);
-  const [postcardTemplate, setPostcardTemplate] = useState<"cool" | "love" | "dark">("cool");
+  const [postcardTemplate, setPostcardTemplate] = useState<string>("cool");
   const [dayImage, setDayImage] = useState<string | null>(null);
   const [socialPosts, setSocialPosts] = useState<any[]>([]);
   const [socialLoading, setSocialLoading] = useState(false);
@@ -65,7 +66,9 @@ export default function Home() {
   const [myDayHistory, setMyDayHistory] = useState<any[]>([]);
   const [viewingHistory, setViewingHistory] = useState<any | null>(null);
   const [newTag, setNewTag] = useState("");
-  const [weather, setWeather] = useState<string>("");
+  const [dayReady,readyDay]=useState(false);
+  const [dayStatus,dayMessage]=useState("");
+  const dayRevision=useRef(0);
   const [displayDate, setDisplayDate] = useState("");
   const [story, setStory] = useState("");
   const [storyLoading, setStoryLoading] = useState(false);
@@ -136,18 +139,8 @@ export default function Home() {
   useEffect(() => {
     if (isLoggedIn && userId) {
       setDisplayDate(new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }));
-      loadMyDay();
-      loadMyDayHistory();
       loadSocialFeed();
       loadNotesList();
-      // Weather (Open-Meteo, no key)
-      fetch("https://api.open-meteo.com/v1/forecast?latitude=32.81&longitude=-96.95&current_weather=true&temperature_unit=fahrenheit")
-        .then((r) => r.json())
-        .then((d) => {
-          const t = d?.current_weather?.temperature;
-          if (t != null) setWeather(`${Math.round(t)}°F`);
-        })
-        .catch(() => {});
     }
   }, [isLoggedIn, userId]);
 
@@ -236,21 +229,26 @@ export default function Home() {
 
   const loadMyDayHistory = async () => {
     if (!userId) return;
-    const { data, error } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).order("date", { ascending: false }).limit(60);
+    const { data, error } = await supabase.from("my_day_posts").select("id,date,note,template,mood").eq("user_id", userId).order("date", { ascending: false }).limit(60);
     if (error) console.error("loadMyDayHistory", error);
     setMyDayHistory(data || []);
   };
 
   const loadMyDay = async () => {
     if (!userId) return;
-    const { data } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", getToday()).maybeSingle();
-    if (data) {
-      setMood(data.mood || "creative");
-      setDayNote(data.note || "");
-      setDayImage(data.image_url || null);
-      setPostcardTemplate(data.template === "love" || data.template === "dark" ? data.template : "cool");
-      setShareToSocial(!!data.shared_to_social);
-    }
+    const revision=++dayRevision.current;
+    readyDay(false);
+    dayMessage("");
+    await dayQueue.current;
+    const { data,error } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", getToday()).order("updated_at",{ascending:false}).limit(1).maybeSingle();
+    if(revision!==dayRevision.current)return;
+    if(error){dayMessage("Could not load this day. Try again.");return}
+    setMood(data?.mood||"creative");
+    setDayNote(data?.note||"");
+    setDayImage(data?.image_url||null);
+    setPostcardTemplate(data?.template||"cool");
+    setShareToSocial(!!data?.shared_to_social);
+    readyDay(true);
   };
 
   const dayQueue = useRef(Promise.resolve());
@@ -259,6 +257,8 @@ export default function Home() {
   const [publishing, setPublishing] = useState(false);
   const saveMyDay = (override?: Partial<{ mood: string; note: string; image: string | null; template: string; shared: boolean }>) => {
     if (!userId) return Promise.resolve();
+    if(!dayReady)return Promise.resolve();
+    dayMessage("Saving…");
     const date = getToday();
     const work = async () => {
       const lookup = await supabase.from("my_day_posts").select("id,shared_to_social")
@@ -290,8 +290,8 @@ export default function Home() {
         ids.push(...legacy.data.map(row=>row.id));
         if (shared) {
           const post = {user_id:userId,source_id:source,type:"myday",title:"My Day",
-            content:{note:payload.note,mood:payload.mood,template:payload.template,author:displayName,weather,date},
-            image_url:payload.image_url};
+            content:{note:payload.note,mood:payload.mood,template:payload.template,author:displayName,day:payload.image_url,date},
+            image_url:unpack(payload.image_url).photos[0]||null};
           const result = await (ids.length ? supabase.from("social_posts").update(post).eq("id",ids[0])
             : supabase.from("social_posts").insert(post)).select("id").single();
           if (result.error) throw result.error;
@@ -306,9 +306,10 @@ export default function Home() {
         setShareToSocial(shared);
         void loadSocialFeed();
       }
+      dayMessage("Saved");
       void loadMyDayHistory();
     };
-    dayQueue.current = dayQueue.current.then(work).catch(e=>alert("My Day could not finish saving. " + e.message));
+    dayQueue.current = dayQueue.current.then(work).catch(e=>dayMessage("Save failed · "+e.message));
     return dayQueue.current;
   };
   const publish = async (shared: boolean) => {
@@ -370,7 +371,7 @@ export default function Home() {
     const since = new Date();
     since.setDate(since.getDate() - (period === "week" ? 7 : 30));
     const sinceStr = since.toISOString().slice(0, 10);
-    const { data } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).gte("date", sinceStr).order("date");
+    const { data } = await supabase.from("my_day_posts").select("note,mood,date").eq("user_id", userId).gte("date", sinceStr).order("date");
     const posts = data || [];
     if (posts.length === 0) {
       setStory("No My Day posts in this period yet.");
@@ -470,6 +471,7 @@ export default function Home() {
     await supabase.auth.signOut();
     setResolved(false);
     setSaveTitle("Untitled Note");
+    dayRevision.current++;readyDay(false);setMyDayHistory([]);setViewingHistory(null);
     setSocialPosts([]); setDayNote(""); setDayImage(null); setShareToSocial(false);
     window.history.replaceState({}, "", window.location.pathname);
     setMenuOpen(false);
@@ -692,68 +694,23 @@ export default function Home() {
                   <h2 className="text-xl font-bold tracking-tight">Daily Postcard</h2>
                 </div>
 
-                  {/* Mood */}
-                  <div className="px-5 py-3">
-                    <p className="text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">How are you feeling today?</p>
-                    <div className="flex gap-2">
-                      {[
-                        { id: "creative", label: "✨ Creative" },
-                        { id: "focused", label: "🎯 Focused" },
-                        { id: "peaceful", label: "🌿 Peaceful" },
-                      ].map((m) => (
-                        <button
-                          key={m.id}
-                          onClick={() => {setMood(m.id); void saveMyDay({mood:m.id});}}
-                          className={`px-3 py-1 rounded-full text-[11px] border transition ${
-                            mood === m.id
-                              ? "bg-indigo-50 border-indigo-300 text-indigo-700 dark:bg-indigo-900/40 dark:border-indigo-600 dark:text-indigo-300"
-                              : "bg-zinc-50 border-zinc-200 text-zinc-600 dark:bg-zinc-800 dark:border-zinc-700"
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <Postcard note={dayNote} image={dayImage} mood={mood} template={postcardTemplate}
-                    weather={weather} onEdit={setDayNote} onSave={()=>void saveMyDay()}>
-                    <label className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition cursor-pointer">
-                              <span className="opacity-0 group-hover:opacity-100 text-white text-xs bg-black/60 px-3 py-1 rounded-full">Change photo</span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={async (e) => {
-                                  const file = e.target.files?.[0];
-                                  if (!file || !userId) return;
-                                  // Prefer Supabase Storage; fall back to data URL
-                                  const path = `${userId}/${Date.now()}-${file.name}`;
-                                  const { error } = await supabase.storage.from("notestuff").upload(path, file, { upsert: true });
-                                  if (!error) {
-                                    const { data } = supabase.storage.from("notestuff").getPublicUrl(path);
-                                    setDayImage(data.publicUrl);
-                                    saveMyDay({ image: data.publicUrl });
-                                  } else {
-                                    const reader = new FileReader();
-                                    reader.onload = () => {
-                                      const url = reader.result as string;
-                                      setDayImage(url);
-                                      saveMyDay({ image: url });
-                                    };
-                                    reader.readAsDataURL(file);
-                                  }
-                                }}
-                              />
-                            </label>
-                  </Postcard>
+                  <div className="text-xs mb-2" role="status">{dayStatus}</div>
+                  {dayReady?<Studio date={displayDate} shared={shareToSocial}
+                    value={{mood,note:dayNote,image:dayImage,template:postcardTemplate}}
+                    update={(patch,save=true)=>{
+                      if(patch.mood!==undefined)setMood(patch.mood);
+                      if(patch.template!==undefined)setPostcardTemplate(patch.template);
+                      if(patch.image!==undefined)setDayImage(patch.image);
+                      if(patch.note!==undefined)setDayNote(patch.note);
+                      if(save)void saveMyDay(patch);else dayMessage("Editing…");
+                    }}/>:dayStatus?<button onClick={loadMyDay}>Retry</button>:<p>Loading postcard…</p>}
 
                   {/* Share toggle */}
                   <div className="mx-5 mb-3 px-4 py-3 rounded-xl bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-between shadow-sm">
                     <span className="text-sm font-medium flex items-center gap-1.5">
                       <span className="text-amber-500">✨</span> Share to Social Feed
                     </span>
-                    <button role="switch" aria-label="Make My Day public" aria-checked={shareToSocial} disabled={publishing}
+                    <button role="switch" aria-label="Make My Day public" aria-checked={shareToSocial} disabled={publishing||!dayReady}
                       onClick={() => {
                         if (publishing) return;
                         if (!shareToSocial) {
@@ -768,26 +725,6 @@ export default function Home() {
                     </button>
                   </div>
 
-                  {/* Styling presets */}
-                  <div className="px-5 pb-6">
-                    <p className="text-[11px] text-zinc-500 mb-2">Postcard templates</p>
-                    <div className="flex gap-2">
-                      {([
-                        { id: "cool", name: "Cool", color: "bg-blue-200", border: "border-blue-400" },
-                        { id: "love", name: "Love", color: "bg-pink-200", border: "border-pink-400" },
-                        { id: "dark", name: "Dark", color: "bg-zinc-900", border: "border-zinc-700" },
-                      ] as const).map((t) => (
-                        <button
-                          key={t.id}
-                          onClick={() => { setPostcardTemplate(t.id); saveMyDay({ template: t.id }); }}
-                          className={`flex flex-col items-center gap-1 p-1 rounded-lg transition ${postcardTemplate === t.id ? "ring-2 ring-indigo-500" : ""}`}
-                        >
-                          <div className={`w-12 h-8 rounded-lg ${t.color} border-2 ${t.border}`} />
-                          <span className="text-[10px] text-zinc-500">{t.name}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 {/* AI Stories */}
                 <div className="mt-6 p-4 rounded-2xl bg-white dark:bg-zinc-900 border">
                   <h3 className="text-sm font-semibold mb-2">Stories</h3>
@@ -807,7 +744,10 @@ export default function Home() {
                     {myDayHistory.map((h) => (
                       <button
                         key={h.id}
-                        onClick={() => setViewingHistory(h)}
+                        onClick={async () => {
+                          const {data,error}=await supabase.from("my_day_posts").select("*").eq("id",h.id).eq("user_id",userId).single();
+                          if(error)alert(error.message);else setViewingHistory(data);
+                        }}
                         className="w-full text-left p-3 rounded-xl bg-white dark:bg-zinc-900 border text-sm hover:shadow"
                       >
                         <div className="font-medium">{h.date}</div>
@@ -820,7 +760,7 @@ export default function Home() {
 
                 {viewingHistory && (
                   <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setViewingHistory(null)}>
-                    <div className="bg-white dark:bg-zinc-900 rounded-2xl p-5 max-w-sm w-full mx-4" onClick={(e) => e.stopPropagation()}>
+                    <div className="bg-white dark:bg-zinc-900 rounded-2xl p-5 max-w-sm w-full mx-4 max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
                       <div className="text-sm text-zinc-500 mb-1">{viewingHistory.date}</div>
                       <Postcard {...viewingHistory} image={viewingHistory.image_url}/>
                       <button onClick={() => setViewingHistory(null)} className="w-full py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-sm">Close</button>
@@ -875,7 +815,7 @@ export default function Home() {
                         {post.type === "myday" ? (
                           <div className="-mx-4">
                             <Postcard template={post.content?.template} note={post.content?.note}
-                              mood={post.content?.mood} weather={post.content?.weather} image={post.image_url}/>
+                              mood={post.content?.mood} date={post.content?.date} weather={post.content?.weather} image={post.content?.day||post.image_url}/>
                           </div>
                         ) : <>
                           {post.title && <p className="text-sm font-medium mb-2">{post.title}</p>}
