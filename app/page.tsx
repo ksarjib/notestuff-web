@@ -3,6 +3,8 @@
 import Discussion from "@/components/Discussion";
 import { decode } from "@/lib/thread";
 import {unpack} from "@/lib/day";
+import PostSearch from "@/components/PostSearch";
+import {matches,initialFilter,localDay} from "@/lib/postSearch";
 import Postcard, {Studio} from "@/components/Postcard";
 import { groupPosts } from "@/lib/groupPosts";
 import type { Seed } from "@/lib/templates";
@@ -62,8 +64,17 @@ export default function Home() {
   const [socialLoading, setSocialLoading] = useState(false);
   const [openComments, setOpenComments] = useState<string | null>(null);
   const [likedPosts, setLikedPosts] = useState<Set<string>>(new Set());
-  const [searchQuery, setSearchQuery] = useState("");
+  const [pastFilter,filterPast]=useState(initialFilter);
+  const [feedFilter,filterFeed]=useState(initialFilter);
+  const [feedLimit,limitFeed]=useState(50);
+  const [hasMore,moreFeed]=useState(false);
+  const searchRef=useRef({filter:feedFilter,limit:feedLimit});
+  searchRef.current={filter:feedFilter,limit:feedLimit};
+
+  const [snack,notify]=useState(0);
+  useEffect(()=>{if(!snack)return;const t=setTimeout(()=>notify(0),2600);return()=>clearTimeout(t)},[snack]);
   const [myDayHistory, setMyDayHistory] = useState<any[]>([]);
+  const past=myDayHistory.filter(h=>matches(pastFilter,h.date,[h.note,h.template,h.mood]));
   const [viewingHistory, setViewingHistory] = useState<any | null>(null);
   const [newTag, setNewTag] = useState("");
   const [dayReady,readyDay]=useState(false);
@@ -229,9 +240,15 @@ export default function Home() {
 
   const loadMyDayHistory = async () => {
     if (!userId) return;
-    const { data, error } = await supabase.from("my_day_posts").select("id,date,note,template,mood").eq("user_id", userId).order("date", { ascending: false }).limit(60);
-    if (error) console.error("loadMyDayHistory", error);
-    setMyDayHistory(data || []);
+    const rows=[];
+    for(let start=0;;start+=500){
+      const {data,error}=await supabase.from("my_day_posts").select("id,date,note,template,mood").eq("user_id",userId)
+       .order("date",{ascending:false}).order("id").range(start,start+499);
+      if(error){dayMessage(error.message);return}
+      rows.push(...data);
+      if(data.length<500)break;
+    }
+    setMyDayHistory(rows);
   };
 
   const loadMyDay = async () => {
@@ -255,9 +272,10 @@ export default function Home() {
   const feedVersion = useRef(0);
   const [feedError, setFeedError] = useState("");
   const [publishing, setPublishing] = useState(false);
-  const saveMyDay = (override?: Partial<{ mood: string; note: string; image: string | null; template: string; shared: boolean }>) => {
+  const saveMyDay = (override?: Partial<{ mood: string; note: string; image: string | null; template: string; shared: boolean }>, explicit=false) => {
     if (!userId) return Promise.resolve();
     if(!dayReady)return Promise.resolve();
+    if(explicit)notify(0);
     dayMessage("Saving…");
     const date = getToday();
     const work = async () => {
@@ -306,7 +324,8 @@ export default function Home() {
         setShareToSocial(shared);
         void loadSocialFeed();
       }
-      dayMessage("Saved");
+      dayMessage("");
+      if(explicit)notify(Date.now());
       void loadMyDayHistory();
     };
     dayQueue.current = dayQueue.current.then(work).catch(e=>dayMessage("Save failed · "+e.message));
@@ -320,10 +339,28 @@ export default function Home() {
     const version = ++feedVersion.current;
     setSocialLoading(true);
     setFeedError("");
-    const { data,error } = await supabase.from("social_posts").select("*").order("created_at", { ascending: false }).limit(50);
+    const {filter,limit}=searchRef.current;
+    const idsFound:string[]=[];
+    if(filter.query.trim()||filter.period!=="all"){
+      for(let start=0;idsFound.length<=limit;start+=500){
+        const part=await supabase.from("social_posts")
+          .select("id,title,created_at,day:content->>date,author:content->>author,note:content->>note,mood:content->>mood,design:content->>template")
+          .order("created_at",{ascending:false}).order("id").range(start,start+499);
+        if(version!==feedVersion.current)return;
+        if(part.error){setFeedError(part.error.message);setSocialLoading(false);return}
+        for(const row of part.data){
+          if(matches(filter,String(row.day||localDay(new Date(row.created_at))),[row.title,row.author,row.note,row.mood,row.design]))idsFound.push(row.id);
+        }
+        if(part.data.length<500)break;
+      }
+      if(!idsFound.length){setSocialPosts([]);moreFeed(false);setSocialLoading(false);return}
+    }
+    const request=supabase.from("social_posts").select("*").order("created_at",{ascending:false}).order("id").limit(limit+1);
+    const {data,error}=await (idsFound.length?request.in("id",idsFound.slice(0,limit+1)):request);
     if (version !== feedVersion.current) return;
     if (error) { setFeedError(error.message); setSocialLoading(false); return; }
-    const posts = groupPosts<any>(data ?? []);
+    moreFeed(data.length>limit);
+    const posts = groupPosts<any>(data.slice(0,limit));
     setSocialPosts(posts);
     setSocialLoading(false);
     if (!posts.length) return;
@@ -341,13 +378,14 @@ export default function Home() {
   };
   useEffect(()=>{
     if (space !== "social" || !userId) return;
+    feedVersion.current++;
     const refresh = () => { if (!document.hidden) void loadSocialFeed(); };
-    refresh();
+    const timer=setTimeout(refresh,220);
     const channel = supabase.channel("feed:"+userId).on("postgres_changes",
       {event:"*",schema:"public",table:"social_posts"},refresh).subscribe();
     window.addEventListener("focus",refresh);
-    return ()=>{window.removeEventListener("focus",refresh);void supabase.removeChannel(channel);};
-  },[space,userId]);
+    return ()=>{clearTimeout(timer);window.removeEventListener("focus",refresh);void supabase.removeChannel(channel);};
+  },[space,userId,feedFilter,feedLimit]);
 
   const related = (id:string):string[] => socialPosts.find(p=>p.id===id)?.postIds ?? [id];
   const toggleLike = async (postId: string) => {
@@ -471,6 +509,7 @@ export default function Home() {
     await supabase.auth.signOut();
     setResolved(false);
     setSaveTitle("Untitled Note");
+    notify(0);filterFeed(initialFilter());filterPast(initialFilter());limitFeed(50);
     dayRevision.current++;readyDay(false);setMyDayHistory([]);setViewingHistory(null);
     setSocialPosts([]); setDayNote(""); setDayImage(null); setShareToSocial(false);
     window.history.replaceState({}, "", window.location.pathname);
@@ -695,7 +734,8 @@ export default function Home() {
                 </div>
 
                   <div className="text-xs mb-2" role="status">{dayStatus}</div>
-                  {dayReady?<Studio date={displayDate} shared={shareToSocial}
+                  {snack>0 && <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] rounded-full shadow-xl bg-zinc-950 text-white text-sm py-3 px-5 whitespace-nowrap"><span className="text-emerald-300 mr-2">✓</span>Day saved</div>}
+                  {dayReady?<Studio saveDay={()=>void saveMyDay({},true)} date={getToday()} shared={shareToSocial}
                     value={{mood,note:dayNote,image:dayImage,template:postcardTemplate}}
                     update={(patch,save=true)=>{
                       if(patch.mood!==undefined)setMood(patch.mood);
@@ -738,9 +778,11 @@ export default function Home() {
                 {/* Past days */}
                 <details className="py-3">
                   <summary className="cursor-pointer text-sm font-medium mb-2">Past days {myDayHistory.length > 0 ? `(${myDayHistory.length})` : ""}</summary>
+                  <PostSearch filter={pastFilter} change={filterPast}/>
+                  {past.length===0 && myDayHistory.length>0 && <p className="text-sm">No matching posts.</p>}
                   {myDayHistory.length === 0 && <p className="text-xs text-zinc-400">No past posts yet. Your saved postcards appear here.</p>}
                   <div className="space-y-2">
-                    {myDayHistory.map((h) => (
+                    {past.map((h) => (
                       <button
                         key={h.id}
                         onClick={async () => {
@@ -779,25 +821,17 @@ export default function Home() {
                   <h2 className="text-xl font-bold">Friends Feed</h2>
                   <button title="Create a My Day postcard" onClick={()=>setSpace("myday")} className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800"><Plus size={20} /></button>
                 </div>
-                <div className="relative mb-4">
-                  <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search posts…" className="w-full pl-9 pr-3 py-2 rounded-full border bg-white dark:bg-zinc-900 text-sm" />
-                  <span className="absolute left-3 top-2.5 text-zinc-400"><svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="7" cy="7" r="5"/><path d="M12 12l3 3"/></svg></span>
-                </div>
+                <PostSearch filter={feedFilter} change={f=>{filterFeed(f);limitFeed(50)}}/>
 
                 <button className="text-sm text-indigo-500 mb-3" onClick={loadSocialFeed}>Refresh feed</button>
+                {hasMore && <button className="ml-4 text-sm text-indigo-500" onClick={()=>limitFeed(n=>n+50)}>Show older posts</button>}
                 {feedError && <p role="alert">{feedError}</p>}
                 {socialLoading && <div className="text-center text-zinc-400 py-8">Loading feed…</div>}
                 {!socialLoading && socialPosts.length === 0 && (
-                  <div className="text-center text-zinc-500 py-12">No shared posts yet. Share a My Day postcard or a canvas snapshot.</div>
+                  <div className="text-center text-zinc-500 py-12">{feedFilter.query||feedFilter.period!=="all"?"No matching posts.":"No shared posts yet."}</div>
                 )}
                 <div className="space-y-4">
-                  {socialPosts.filter((post) => {
-                    if (!searchQuery.trim()) return true;
-                    const q = searchQuery.toLowerCase();
-                    return (post.content?.note || "").toLowerCase().includes(q) ||
-                           (post.title || "").toLowerCase().includes(q) ||
-                           (post.content?.author || "").toLowerCase().includes(q);
-                  }).map((post) => {
+                  {socialPosts.map((post) => {
                     const name = post.user_id === userId ? displayName || "You" : post.content?.author || "Member";
                     const time = new Date(post.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
                     return (
