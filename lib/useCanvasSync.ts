@@ -1,3 +1,4 @@
+import type { ImageFrame } from "./imageFrames";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import { watchNote } from "./watchNote";
@@ -10,10 +11,11 @@ type Session<T> = { edit: (items: T[]) => void; save: (title: string) => Promise
 export function useCanvasSync<T extends { id: string; type: string }>(
   id: string | null | undefined, objects: T[], writable: boolean, shared: boolean,
   encode: (items: T[]) => T[], decode: (raw: unknown) => T[],
-  apply: (items: T[]) => void, status: (state: Status, reason?: string) => void
+  apply: (items: T[]) => void, status: (state: Status, reason?: string) => void,
+  uploads: ImageFrame[]
 ) {
   const [topic, setTopic] = useState("");
-  const { visible, submit } = useLivePreview(topic, objects);
+  const { visible, submit, frames } = useLivePreview(topic, objects, uploads);
   const active = useRef(shared);
   const refresh = useRef<() => void>(() => {});
   useEffect(() => { active.current = shared; if (shared) refresh.current(); }, [shared]);
@@ -160,5 +162,5 @@ export function useCanvasSync<T extends { id: string; type: string }>(
     };
   }, [id, writable]);
   useEffect(() => { session.current?.edit(objects); }, [objects]);
-  return { session, visible };
+  return { session, visible, frames };
 }

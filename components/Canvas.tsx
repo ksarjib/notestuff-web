@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Stage, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
 import Konva from "konva";
+import type { ImageFrame } from "@/lib/imageFrames";
 import useImage from "use-image";
 import { supabase } from "@/lib/supabase";
 import { useCanvasSync } from "@/lib/useCanvasSync";
@@ -35,8 +36,19 @@ type CanvasObject =
     }
   | { id: string; type: "sticky"; x: number; y: number; width: number; height: number; title: string; body: string; fill: string };
 
+function LoadingFrame({frame,failed=false}:{frame:ImageFrame;failed?:boolean}) {
+  const {x,y,width,height}=frame;
+  return <Group x={x} y={y} listening={false}>
+    <Rect width={width} height={height} cornerRadius={9} fill="#f1f5f9" stroke={failed?"#dc2626":"#818cf8"} strokeWidth={1.5} dash={[7,5]}/>
+    <Text width={width} height={height} align="center" verticalAlign="middle"
+      text={failed?"Image unavailable":"Loading image…"} fontSize={Math.min(14,width/9,height/3)}
+      fill={failed?"#b91c1c":"#4338ca"}/>
+  </Group>;
+}
+
 function CanvasImage({ obj, common }: { obj: Extract<CanvasObject, { type: "image" }>; common: any }) {
-  const [image] = useImage(obj.src, "anonymous");
+  const [image,status] = useImage(obj.src, "anonymous");
+  if (!image) return <LoadingFrame frame={obj} failed={status==="failed"}/>;
   return <KonvaImage {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} image={image} />;
 }
 
@@ -296,26 +308,36 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     setSelectedId(id);
   };
 
+  const [uploads,setUploads]=useState<ImageFrame[]>([]);
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
+    if (!file || !canEdit) return;
     const id = crypto.randomUUID();
-    let src = "";
-    if (userId) {
-      const path = `${userId}/canvas/${Date.now()}-${file.name}`;
-      const { error } = await supabase.storage.from("notestuff").upload(path, file, { upsert: true });
-      if (!error) src = supabase.storage.from("notestuff").getPublicUrl(path).data.publicUrl;
-    }
-    if (!src) {
-      src = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.readAsDataURL(file);
-      });
-    }
-    setObjects((prev) => [...prev, { id, type: "image", x: 80, y: 140, width: 220, height: 160, src }]);
+    const frame={id,x:80,y:140,width:220,height:160};
+    setUploads(prev=>[...prev,frame]);
     setTool("select");
+    try {
+      let src = "";
+      if (userId) {
+        const path = `${userId}/canvas/${Date.now()}-${file.name}`;
+        const { error } = await supabase.storage.from("notestuff").upload(path, file, { upsert: true });
+        if (!error) src = supabase.storage.from("notestuff").getPublicUrl(path).data.publicUrl;
+      }
+      if (!src) {
+        src = await new Promise<string>((resolve,reject) => {
+          const reader = new FileReader();
+          reader.onerror = reader.onabort = () => reject(new Error("Image read failed"));
+          reader.onload = () => resolve(reader.result as string);
+          reader.readAsDataURL(file);
+        });
+      }
+      setObjects((prev) => [...prev, { ...frame, type: "image", src }]);
+    } catch {
+      alert("The image could not be added. Please try again.");
+    } finally {
+      setUploads(prev=>prev.filter(item=>item.id!==id));
+    }
   };
 
   const checkDeselect = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
@@ -505,11 +527,11 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   }, [objects,title,dirty,userId,draftKey]);
 
   useEffect(() => {
-    if (!dirty && saveStatus !== "saving" && saveStatus !== "error") return;
+    if (!uploads.length && !dirty && saveStatus !== "saving" && saveStatus !== "error") return;
     const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = true; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty,saveStatus]);
+  }, [dirty,saveStatus,uploads.length]);
 
   const loadedNoteId = useRef<string | null>(null);
 
@@ -563,7 +585,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   };
 
   const [viewers, setViewers] = useState<string[]>([]);
-  const { session: sync, visible } = useCanvasSync(sharedId, objects, writable, viewers.length > 1, serializeCanvas, deserializeCanvas,
+  const { session: sync, visible, frames } = useCanvasSync(sharedId, objects, writable, viewers.length > 1, serializeCanvas, deserializeCanvas,
     items => {
       loadedNoteId.current = currentNoteId ?? null;
       setReady(true);
@@ -573,10 +595,11 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       setHistoryIndex(-1);
       transformerRef.current?.nodes([]);
     },
-    (state, reason) => { setSaveStatus(state); setSaveError(reason ?? ""); }
+    (state, reason) => { setSaveStatus(state); setSaveError(reason ?? ""); }, uploads
   );
 
   const performSave = async (asNew: boolean) => {
+    if (uploads.length) { alert("Please wait for the image upload to finish."); return; }
     if (!userId) return;
     setShowSaveModal(false);
     const clean = serializeCanvas(objectsRef.current.length ? objectsRef.current : objects);
@@ -795,6 +818,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   useEffect(() => {
     if (!leave) return;
     leave.current = async () => {
+      if (uploads.length) { alert("Please wait for the image upload to finish."); return false; }
       if (currentNoteId) {
         if (canEdit && (saveStatus === "saving" || saveStatus === "error")) {
           try { await sync.current!.save(title || "Untitled Note"); }
@@ -1181,7 +1205,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         <Stage
           ref={stageRef}
           width={size.width}
-          height={Math.max(size.height, ...visible.map(o => "points" in o ?
+          height={Math.max(size.height, ...frames.map(frame=>frame.y+frame.height+8), ...visible.map(o => "points" in o ?
             o.points.reduce((max, v, i) => i % 2 ? Math.max(max, v + 16) : max, 0)
             : o.y + ("height" in o ? o.height : "radius" in o ? o.radius : 60)))}
           onDragMove={e => {
@@ -1363,6 +1387,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
               }
               return null;
             })}
+            {frames.map(frame=><LoadingFrame key={"pending-"+frame.id} frame={frame}/>)}
             <Transformer ref={transformerRef} boundBoxFunc={(oldBox, newBox) => (newBox.width < 8 || newBox.height < 8 ? oldBox : newBox)} />
           </Layer>
         </Stage>
