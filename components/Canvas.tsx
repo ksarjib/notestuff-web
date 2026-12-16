@@ -722,7 +722,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
     setInviteStatus("Sending invite…");
 
     if (userId) {
-      const row: Record<string, string> = {
+      const row = {
         note_id: currentNoteId,
         invited_email: email,
         invited_by: userId,
