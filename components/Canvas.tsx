@@ -475,6 +475,31 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     });
   };
 
+  const beginResize = (tableId:string, type:"row"|"col", index:number, startSize:number) =>
+    (event:Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      event.cancelBubble = true;
+      if (!canEdit || tool !== "select") return;
+      const pos = getPointer();
+      if (pos) setResizing({tableId,type,index,startSize,start:type==="row"?pos.y:pos.x});
+    };
+
+  const finishTransform = (node:Konva.Node) => {
+    const id=node.id();
+    const {x,y}=node.position();
+    const sx=node.scaleX(), sy=node.scaleY();
+    node.scale({x:1,y:1});
+    if (!canEdit || tool!=="select" || !id) return;
+    if (objects.some(o=>o.id===id && "points" in o)) node.position({x:0,y:0});
+    setObjects(prev=>prev.map((o):CanvasObject=>{
+      if (o.id!==id || o.type==="table") return o;
+      if ("points" in o) return {...o,points:o.points.map((v,i)=>i%2 ? y+v*sy : x+v*sx)};
+      if ("width" in o) return {...o,x,y,width:o.width*sx,height:o.height*sy};
+      if (o.type==="oval") return {...o,x,y,radiusX:o.radiusX*sx,radiusY:o.radiusY*sy};
+      if (o.type==="text") return {...o,x,y,fontSize:Math.max(8,o.fontSize*sx)};
+      return {...o,x,y,radius:o.radius*sx};
+    }));
+  };
+
   const handlePointerMove = () => {
     if (!canEdit) return;
     if (tool==="eraser" && isDrawing) {
@@ -489,7 +514,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         prev.map((o) => {
           if (o.id !== resizing.tableId || o.type !== "table") return o;
           const delta = (resizing.type === "col" ? pos.x : pos.y) - resizing.start;
-          const newSize = Math.max(40, resizing.startSize + delta);
+          const newSize = Math.max(resizing.type==="row"?24:40, resizing.startSize + delta);
           if (resizing.type === "col") {
             const colWidths = [...o.colWidths];
             colWidths[resizing.index] = newSize;
@@ -1239,7 +1264,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
             o.points.reduce((max, v, i) => i % 2 ? Math.max(max, v + 16) : max, 0)
             : o.y + (o.type==="table" ? o.rowHeights.reduce((a,b)=>a+b,0)+8 : o.type==="text" ? o.fontSize*o.text.split("\n").length+32 : "height" in o ? o.height : "radius" in o ? o.radius : 60)))}
           onDragEnd={e => {
-            if (!canEdit || tool !== "select") return;
+            if (!canEdit || tool !== "select" || !e.target.id()) return;
             const id = e.target.id();
             const { x, y } = e.target.position();
             if (!objects.some(o => o.id === id && "points" in o)) {
@@ -1264,7 +1289,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         >
           <Layer>
             {visible.map((obj) => {
-              const common = { id: obj.id, draggable: canEdit && tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id), onContextMenu: (e: any) => handleContextMenu(e, obj.id) };
+              const common = { id: obj.id, dragDistance: 6, onTransformEnd: (e:Konva.KonvaEventObject<Event>)=>finishTransform(e.target), draggable: canEdit && tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id), onContextMenu: (e: any) => handleContextMenu(e, obj.id) };
               if (obj.type === "rect") return <Rect key={obj.id} {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} fill={obj.fill} />;
               if (obj.type === "circle") return <Circle key={obj.id} {...common} x={obj.x} y={obj.y} radius={obj.radius} fill={obj.fill} />;
               if (obj.type === "oval") return <Ellipse key={obj.id} {...common} x={obj.x} y={obj.y} radiusX={obj.radiusX} radiusY={obj.radiusY} fill={obj.fill} />;
@@ -1275,7 +1300,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
               if (obj.type === "image") return <CanvasImage key={obj.id} obj={obj} common={common} />;
               if (obj.type === "sticky") {
                 return (
-                  <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={canEdit && tool === "select"} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
+                  <Group key={obj.id} id={obj.id} dragDistance={6} onTransformEnd={e=>finishTransform(e.target)} x={obj.x} y={obj.y} draggable={canEdit && tool === "select"} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
                     <Rect width={obj.width} height={obj.height} fill={obj.fill} cornerRadius={8} shadowBlur={4} shadowOpacity={0.15} />
                     <Text
                       text={obj.title}
@@ -1341,7 +1366,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
                       })
                     )}
                     {/* Row selectors (left) and Column selectors (top) */}
-                    {selectedId === obj.id && tool === "select" && (
+                    {canEdit && selectedId === obj.id && tool === "select" && (
                       <>
                         {obj.rowHeights.map((h, ri) => (
                           <Rect
@@ -1370,42 +1395,36 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
                       </>
                     )}
                     {/* Resize handles */}
-                    {selectedId === obj.id && tool === "select" && (
+                    {canEdit && selectedId === obj.id && tool === "select" && (
                       <>
                         {obj.colWidths.map((w, ci) => {
-                          const hx = colXs[ci] + w - 3;
+                          const hx = colXs[ci] + w - 6;
                           return (
                             <Rect
                               key={`col-handle-${ci}`}
                               x={hx}
                               y={0}
-                              width={6}
+                              width={12}
                               height={obj.rowHeights.reduce((a, b) => a + b, 0)}
                               fill="transparent"
-                              onMouseDown={(e) => {
-                                e.cancelBubble = true;
-                                const pos = getPointer();
-                                if (pos) setResizing({ tableId: obj.id, type: "col", index: ci, start: pos.x, startSize: w });
-                              }}
+                              onMouseDown={beginResize(obj.id,"col",ci,w)}
+                              onTouchStart={beginResize(obj.id,"col",ci,w)}
                               style={{ cursor: "col-resize" }}
                             />
                           );
                         })}
                         {obj.rowHeights.map((h, ri) => {
-                          const hy = rowYs[ri] + h - 3;
+                          const hy = rowYs[ri] + h - 6;
                           return (
                             <Rect
                               key={`row-handle-${ri}`}
                               x={0}
                               y={hy}
                               width={obj.colWidths.reduce((a, b) => a + b, 0)}
-                              height={6}
+                              height={12}
                               fill="transparent"
-                              onMouseDown={(e) => {
-                                e.cancelBubble = true;
-                                const pos = getPointer();
-                                if (pos) setResizing({ tableId: obj.id, type: "row", index: ri, start: pos.y, startSize: h });
-                              }}
+                              onMouseDown={beginResize(obj.id,"row",ri,h)}
+                              onTouchStart={beginResize(obj.id,"row",ri,h)}
                               style={{ cursor: "row-resize" }}
                             />
                           );
@@ -1418,7 +1437,9 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
               return null;
             })}
             {frames.map(frame=><LoadingFrame key={"pending-"+frame.id} frame={frame}/>)}
-            <Transformer ref={transformerRef} boundBoxFunc={(oldBox, newBox) => (newBox.width < 8 || newBox.height < 8 ? oldBox : newBox)} />
+            <Transformer ref={transformerRef} rotateEnabled={false} flipEnabled={false}
+              resizeEnabled={canEdit && !selectedTable && tool==="select"}
+              enabledAnchors={["top-left","top-right","bottom-left","bottom-right"]} anchorSize={14} boundBoxFunc={(oldBox, newBox) => (newBox.width < 8 || newBox.height < 8 ? oldBox : newBox)} />
           </Layer>
         </Stage>
 
