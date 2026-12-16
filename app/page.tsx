@@ -50,7 +50,7 @@ export default function Home() {
   };
 
   // My Day state (placeholders)
-  const [mood, setMood] = useState("creative");
+  const [mood, setMood] = useState("neutral");
   const [dayNote, setDayNote] = useState("");
   const [shareToSocial, setShareToSocial] = useState(false);
   const [settings, showSettings] = useState(false);
@@ -243,7 +243,7 @@ export default function Home() {
     const { data,error } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", getToday()).order("updated_at",{ascending:false}).limit(1).maybeSingle();
     if(revision!==dayRevision.current)return;
     if(error){dayMessage("Could not load this day. Try again.");return}
-    setMood(data?.mood||"creative");
+    setMood(data?.mood||"neutral");
     setDayNote(data?.note||"");
     setDayImage(data?.image_url||null);
     setPostcardTemplate(data?.template||"cool");
@@ -706,9 +706,9 @@ export default function Home() {
                     }}/>:dayStatus?<button onClick={loadMyDay}>Retry</button>:<p>Loading postcard…</p>}
 
                   {/* Share toggle */}
-                  <div className="mx-5 mb-3 px-4 py-3 rounded-xl bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-between shadow-sm">
+                  <div className="mt-3 py-4 border-y border-zinc-200 dark:border-zinc-700 flex items-center justify-between">
                     <span className="text-sm font-medium flex items-center gap-1.5">
-                      <span className="text-amber-500">✨</span> Share to Social Feed
+                      Share to Social
                     </span>
                     <button role="switch" aria-label="Make My Day public" aria-checked={shareToSocial} disabled={publishing||!dayReady}
                       onClick={() => {
@@ -725,20 +725,19 @@ export default function Home() {
                     </button>
                   </div>
 
-                {/* AI Stories */}
-                <div className="mt-6 p-4 rounded-2xl bg-white dark:bg-zinc-900 border">
-                  <h3 className="text-sm font-semibold mb-2">Stories</h3>
+                <details className="py-3 border-b">
+                  <summary className="cursor-pointer text-sm font-medium">Weekly & monthly stories</summary>
                   <div className="flex gap-2 mb-3">
                     <button onClick={() => generateStory("week")} disabled={storyLoading} className="px-3 py-1.5 text-xs rounded-lg bg-indigo-600 text-white disabled:opacity-60">Weekly</button>
                     <button onClick={() => generateStory("month")} disabled={storyLoading} className="px-3 py-1.5 text-xs rounded-lg border disabled:opacity-60">Monthly</button>
                   </div>
                   {storyLoading && <p className="text-xs text-zinc-400">Generating…</p>}
                   {story && !storyLoading && <p className="text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">{story}</p>}
-                </div>
+                </details>
 
                 {/* Past days */}
-                <div className="mt-6">
-                  <h3 className="text-sm font-semibold mb-2">Past days {myDayHistory.length > 0 ? `(${myDayHistory.length})` : ""}</h3>
+                <details className="py-3">
+                  <summary className="cursor-pointer text-sm font-medium mb-2">Past days {myDayHistory.length > 0 ? `(${myDayHistory.length})` : ""}</summary>
                   {myDayHistory.length === 0 && <p className="text-xs text-zinc-400">No past posts yet. Your saved postcards appear here.</p>}
                   <div className="space-y-2">
                     {myDayHistory.map((h) => (
@@ -756,7 +755,7 @@ export default function Home() {
                       </button>
                     ))}
                   </div>
-                </div>
+                </details>
 
                 {viewingHistory && (
                   <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setViewingHistory(null)}>
@@ -768,7 +767,7 @@ export default function Home() {
                   </div>
                 )}
 
-                <p className="text-center text-[11px] text-zinc-400 mt-3">My Day posts are saved. AI stories coming later.</p>
+
               </div>
             </div>
           )}
