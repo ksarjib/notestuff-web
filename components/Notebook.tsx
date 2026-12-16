@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Folder, Ellipsis, Search, Tag, Clock, ArrowUpDown, ChevronRight, FolderPlus, Plus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
-import {category,userTags,type Category,type Summary as Note} from "../lib/noteKinds";
+import {categories,category,userTags,type Category,type Summary as Note} from "../lib/noteKinds";
 import {paint,TypeChip} from "./NoteTree";
 type Tree = { folders: Record<string, string>; locations: Record<string, string> };
 const empty: Tree = { folders: {}, locations: {} };
@@ -10,8 +10,8 @@ const parent = (path: string) => path.split("/").slice(0,-1).join("/");
 const leaf = (path: string) => path.split("/").pop();
 const inside = (item: string, path: string) => item === path || item.startsWith(path + "/");
 
-export default function Notebook({notes, open, create, tag, loading,kind=null,clear}: {
-  kind?:Category|null;clear?:()=>void;
+export default function Notebook({notes, open, create, tag, loading,kind=null,clear,choose}: {
+  choose?:(kind:Category)=>void;kind?:Category|null;clear?:()=>void;
   notes: Note[]; open: (n: Note) => void; create: (folder: string) => void;
   tag: (id: string, name: string) => void; loading: boolean;
 }) {
@@ -67,7 +67,10 @@ export default function Notebook({notes, open, create, tag, loading,kind=null,cl
   }
   const q = query.toLowerCase().trim();
   const location = (n: Note) => tree.folders[tree.locations[n.id]] || "";
-  const shown = notes.filter(n => (!kind||category(n)===kind)&&(q ? [n.title,category(n),location(n),...userTags(n)].join(" ").toLowerCase().includes(q) : kind || location(n)===path));
+  const [local,setLocal]=useState<Category|null>(null);
+  const home=!kind&&!path&&!q;
+  const active=kind||local;
+  const shown = notes.filter(n => (!active||category(n)===active)&&(q ? [n.title,category(n),location(n),...userTags(n)].join(" ").toLowerCase().includes(q) : kind || !path || location(n)===path));
   if (az) shown.sort((a,b) => (a.title||"").localeCompare(b.title||""));
   const children = kind?[]:paths.filter(p => q ? p.toLowerCase().includes(q) : parent(p) === path);
   const action = "rounded-xl ring-1 ring-slate-200 dark:ring-zinc-700 shadow-sm px-3 py-2.5 text-sm font-medium inline-flex gap-2 items-center disabled:opacity-50";
@@ -80,7 +83,7 @@ export default function Notebook({notes, open, create, tag, loading,kind=null,cl
       <button className={action+" ml-auto bg-indigo-600 hover:bg-indigo-700 text-white"} onClick={()=>create(here || "")}><Plus size={18}/> New note</button>
     </div>
     <nav className="flex gap-2 flex-wrap items-center text-sm">
-      <button onClick={()=>{clear?.();go("");search("");}}>My Notes</button>
+      <button onClick={()=>{clear?.();setLocal(null);go("");search("");}}>My Notes</button>
       {kind&&<><ChevronRight size={14}/><TypeChip kind={kind}/></>}
       <span className="text-slate-500 dark:text-slate-400 text-xs">{shown.length} {shown.length===1?"note":"notes"}</span>
       {path && path.split("/").map((part,i,all)=><button key={i} className="flex items-center gap-1" onClick={()=>{go(all.slice(0,i+1).join("/"));search("");}}><ChevronRight size={14}/>{part}</button>)}
@@ -90,9 +93,20 @@ export default function Notebook({notes, open, create, tag, loading,kind=null,cl
       }}>Remove empty folder</button>}</>}
     </nav>
     {error && <p role="alert" className="text-red-500">{error}</p>}
+    {home&&!active&&<div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5">
+      {categories.map(k=>{
+        const [Icon,color,background]=paint[k];
+        const count=notes.filter(n=>category(n)===k).length;
+        return <button key={k} onClick={()=>choose?choose(k):setLocal(k)} className="group rounded-2xl shadow-sm ring-1 ring-black/5 p-4 sm:p-6 text-left transition hover:-translate-y-0.5 hover:shadow-md" style={{color,background}}>
+          <span className="flex items-center justify-between mb-6"><span className="p-3 bg-white/80 rounded-2xl"><Icon size={24}/></span><ChevronRight size={18}/></span>
+          <span className="block font-semibold sm:text-lg">{k}</span>
+          <span className="text-sm opacity-80">{loading?"…":count+" "+(count===1?"note":"notes")}</span>
+        </button>
+      })}
+    </div>}
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
       {children.map(p=><button key={p} className="flex items-center gap-3 rounded-2xl p-4 text-left bg-amber-50 text-amber-900 ring-1 ring-amber-200" onClick={()=>{go(p);search("");}}><Folder size={24} className="text-amber-500 shrink-0"/><span className="truncate">{q?p:leaf(p)}</span></button>)}
-      {shown.map(n=>{
+      {(!home||active)&&shown.map(n=>{
         const type=category(n),[,color,background]=paint[type];
         return <article key={n.id} className="relative min-w-0 rounded-2xl bg-white dark:bg-zinc-900 ring-1 ring-slate-200/70 dark:ring-zinc-800 shadow-sm hover:shadow-md transition-shadow flex flex-col">
           <div className="rounded-t-2xl px-4 pt-4 pb-2 flex items-center justify-between" style={{backgroundImage:"linear-gradient(140deg,"+color+"12,transparent)"}}>
@@ -117,6 +131,6 @@ export default function Notebook({notes, open, create, tag, loading,kind=null,cl
         </label>}
       </article>})}
     </div>
-    {loading || busy && !error ? <p>Loading…</p> : !shown.length && !children.length && <p>{q ? "No matches." : "No notes here yet."}</p>}
+    {loading || busy && !error ? <p>Loading…</p> : !home && !shown.length && !children.length && <p>{q ? "No matches." : "No notes here yet."}</p>}
   </section>;
 }
