@@ -1,5 +1,6 @@
 "use client";
 
+import {useBack,dismissLayer,useBrowserBack} from "../lib/useBack";
 import Discussion from "@/components/Discussion";
 import { decode } from "@/lib/thread";
 import {unpack,currentMedia,historyOf,archiveDay,type Version} from "@/lib/day";
@@ -151,15 +152,21 @@ export default function Home() {
   // Remember the open note so a refresh returns to it
   useEffect(() => {
     if (!userId) return;
+    if(!resolved)return;
+    if(space!=="notes"||view!=="canvas"||!currentNoteId){
+      const url=new URL(window.location.href);
+      if(url.searchParams.has("note")){url.searchParams.delete("note");url.searchParams.delete("access");history.replaceState(history.state,"",url)}
+      return;
+    }
     if (currentNoteId) {
       localStorage.setItem(`notestuff:note:${userId}`, JSON.stringify({ id: currentNoteId, title: saveTitle }));
       const url = new URL(window.location.href);
       if (url.searchParams.get("note") !== currentNoteId) {
         url.searchParams.set("note", currentNoteId);
-        window.history.replaceState({}, "", url.toString());
+        window.history.replaceState(window.history.state, "", url.toString());
       }
     }
-  }, [userId, currentNoteId, saveTitle]);
+  }, [userId,currentNoteId,saveTitle,space,view,resolved]);
 
   useEffect(() => {
     if (isLoggedIn && userId) {
@@ -211,6 +218,7 @@ export default function Home() {
     const noteId = params.get("note");
     const remembered = !noteId ? localStorage.getItem(`notestuff:note:${userId}`) : null;
     const openId = noteId || (remembered ? JSON.parse(remembered).id : null);
+    if (!openId&&!localStorage.getItem("notestuff:draft:new:"+userId))setView("notes");
     if (openId) {
       setCurrentNoteId(openId);
       setView("canvas");
@@ -289,7 +297,7 @@ export default function Home() {
   const [publishing, setPublishing] = useState(false);
   const saveMyDay = (override?: Partial<{ mood: string; note: string; image: string | null; template: string; shared: boolean }>, explicit=false) => {
     if (!userId) return Promise.resolve();
-    if(!dayReady)return Promise.resolve();
+    if(!dayReady||clearing)return Promise.resolve();
     if(explicit)notify(0);
     dayMessage("Saving…");
     const date = dayDate;
@@ -480,7 +488,7 @@ export default function Home() {
     if (userId) localStorage.removeItem(`notestuff:note:${userId}`);
     const url = new URL(window.location.href);
     url.searchParams.delete("note");
-    window.history.replaceState({}, "", url.toString());
+    window.history.replaceState(window.history.state, "", url.toString());
     setView("canvas");
     setSpace("notes");
     setMenuOpen(false);
@@ -541,6 +549,112 @@ export default function Home() {
     setCurrentNoteId(null);
     setView("canvas");
     setSpace("notes");
+  };
+
+  const library=useRef<Record<string,{path:string;query:string;az:boolean;scroll:number}>>({});
+  const libraryKey=categoryFilter||"home";
+  const libraryState=library.current[libraryKey]??={path:"",query:"",az:false,scroll:0};
+  const route={space,view,categoryFilter,currentNoteId,saveTitle,targetFolder,dayDate,openComments};
+  type Route=typeof route;
+  const keyOf=(r:Route)=>r.space==="notes"?(r.view==="canvas"?"edit:"+(r.currentNoteId||"draft"):"library:"+r.categoryFilter):r.space==="myday"?"day:"+r.dayDate:"social";
+  const trail=useRef<Route[]>([]);
+  const last=useRef<Route|null>(null);
+  const restoring=useRef(false);
+  const pendingBack=useRef(false);
+  const main=useRef<HTMLElement>(null);
+  const offsets=useRef<Record<string,number>>({});
+  useEffect(()=>{
+    if(!isLoggedIn||!resolved){
+      last.current=null;trail.current=[];restoring.current=false;library.current={};offsets.current={};return;
+    }
+    if(space==="myday"&&!dayReady)return;
+    const prev=last.current;
+    const key=keyOf(route);
+    if(!prev||key!==keyOf(prev)){
+      if(prev&&!restoring.current&&keyOf(prev)!=="edit:draft"){
+        trail.current.push(prev);
+        if(trail.current.length>100)trail.current.shift();
+      }
+      restoring.current=false;
+      const el=main.current?.firstElementChild;
+      if(el&&space!=="notes")el.scrollTop=offsets.current[key]||0;
+    }
+    last.current=route;
+  },[isLoggedIn,resolved,space,view,currentNoteId,categoryFilter,dayDate,dayReady,saveTitle,targetFolder,openComments]);
+  useBack(!!previewVersion,()=>preview(null),14);
+  useBack(!!viewingHistory,()=>setViewingHistory(null),13);
+  useBack(showShareConfirm,()=>setShowShareConfirm(false),15);
+  useBack(settings,()=>showSettings(false),15);
+  useBack(menuOpen,()=>setMenuOpen(false),12);
+  useBack(creatingFolder!==null,()=>pickTemplate(null),15);
+  useBack(space==="social"&&!!openComments,()=>setOpenComments(null),4);
+  useBack(space==="social"&&!!(feedFilter.query||feedFilter.period!=="all"),()=>{filterFeed(initialFilter());limitFeed(50)});
+  const back=async()=>{
+    if(dismissLayer()||pendingBack.current||clearing)return;
+    const details=main.current?.querySelectorAll("details[open]");
+    if(details?.length){
+      if(pastFilter.query||pastFilter.period!=="all"){filterPast(initialFilter());return}
+      details[details.length-1].removeAttribute("open");return;
+    }
+    pendingBack.current=true;
+    try{
+      if(leave.current&&!(await leave.current()))return;
+      const prev=trail.current.pop();
+      if(!prev){
+        if(space==="notes"&&view==="notes"&&!categoryFilter)return;
+        restoring.current=true;setSpace("notes");setView("notes");chooseCategory(null);void loadNotesList();return;
+      }
+      restoring.current=true;
+      if(prev.space==="myday"){
+        if(space==="myday")void loadMyDay(prev.dayDate);
+        else jumpDate.current=prev.dayDate;
+      }
+      setSpace(prev.space);setView(prev.view);chooseCategory(prev.categoryFilter);
+      setCurrentNoteId(prev.currentNoteId);
+      setSaveTitle(notes.find(n=>n.id===prev.currentNoteId)?.title||prev.saveTitle);
+      setTargetFolder(prev.targetFolder);setOpenComments(prev.openComments);
+      if(prev.space==="notes"&&prev.view==="canvas")resetEditor(i=>i+1);
+    }finally{pendingBack.current=false}
+  };
+  useBrowserBack(isLoggedIn&&resolved,()=>void back());
+  const deleteNote=async(n:Summary)=>{
+    if(!userId||!confirm('Permanently delete “'+(n.title||"Untitled")+'”? This cannot be undone.'))return;
+    const {error,data}=await supabase.from("notes").delete().eq("user_id",userId).eq("id",n.id).select("id").single();
+    if(error||!data){alert(error?.message||"Note was not deleted.");return}
+    trail.current=trail.current.filter(r=>!(r.space==="notes"&&r.view==="canvas"&&r.currentNoteId===n.id))
+      .map(r=>r.currentNoteId===n.id?{...r,currentNoteId:null,view:"notes" as const}:r);
+    if(currentNoteId===n.id){
+      setCurrentNoteId(null);setSaveTitle("Untitled Note");
+      localStorage.removeItem("notestuff:note:"+userId);
+      const url=new URL(location.href);url.searchParams.delete("note");history.replaceState(history.state,"",url);
+    }
+    setNotes(rows=>rows.filter(row=>row.id!==n.id));
+  };
+  const [clearing,setClearing]=useState(false);
+  const clearDay=async()=>{
+    if(!userId||!dayReady||clearing||!confirm("Clear "+dayDate+"? This permanently removes that day, all its versions, photos and its Social post including comments and reactions. Other days are unaffected."))return;
+    setClearing(true);
+    try{
+      await dayQueue.current;
+      const rows=await supabase.from("my_day_posts").select("id").eq("user_id",userId).eq("date",dayDate);
+      if(rows.error)throw rows.error;
+      const ids=rows.data.map(row=>row.id);
+      if(ids.length){
+        const shared=await supabase.from("social_posts").delete().eq("user_id",userId).eq("type","myday").in("source_id",ids);
+        if(shared.error)throw shared.error;
+      }
+      const legacy=await supabase.from("social_posts").delete().eq("user_id",userId).eq("type","myday").is("source_id",null).eq("content->>date",dayDate);
+      if(legacy.error)throw legacy.error;
+      if(ids.length){
+        const removed=await supabase.from("my_day_posts").delete().eq("user_id",userId).in("id",ids).select("id");
+        if(removed.error||removed.data.length!==ids.length)throw removed.error||new Error("Could not remove every entry.");
+      }
+      setViewingHistory(null);preview(null);setStory("");notify(0);
+      trail.current=trail.current.filter(r=>r.space!=="myday"||r.dayDate!==dayDate);
+      await loadMyDay(dayDate);void loadMyDayHistory();void loadSocialFeed();
+      dayMessage("Day cleared");
+    }catch(e){dayMessage("Could not finish clearing · "+String(e))}
+    finally{setClearing(false)}
   };
 
   if (loading) {
@@ -671,8 +785,8 @@ export default function Home() {
             <button onClick={() => setMenuOpen(true)} className="md:hidden p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800">
               <Menu size={20} />
             </button>
-            {space === "notes" && view === "notes" && (
-              <button onClick={() => setView("canvas")} className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800">
+            {isLoggedIn && (
+              <button aria-label="Back" onClick={()=>void back()} className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800">
                 <ArrowLeft size={18} />
               </button>
             )}
@@ -734,10 +848,10 @@ export default function Home() {
         )}
 
         {/* Content area */}
-        <main className="flex-1 min-h-0 overflow-hidden relative">
+        <main ref={main} onScrollCapture={e=>{if(e.target===main.current?.firstElementChild)offsets.current[keyOf(route)]=(e.target as HTMLElement).scrollTop}} className="flex-1 min-h-0 overflow-hidden relative">
           {creatingFolder!==null && <TemplatePicker close={()=>pickTemplate(null)} create={handleNewNote}/>}
           {space === "notes" && view === "notes" && (
-            <Notebook key={categoryFilter||"home"} kind={categoryFilter} choose={chooseCategory} clear={()=>chooseCategory(null)} notes={notes} loading={notesLoading} tag={addTagToNote}
+            <Notebook remove={deleteNote} library={libraryState} key={categoryFilter||"home"} kind={categoryFilter} choose={chooseCategory} clear={()=>chooseCategory(null)} notes={notes} loading={notesLoading} tag={addTagToNote}
               create={async folder=>pickTemplate(folder)}
               open={openLibraryNote}/>
           )}
@@ -767,7 +881,7 @@ export default function Home() {
 
                   <div className="text-xs mb-2" role="status">{dayStatus}</div>
                   {snack>0 && <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] rounded-full shadow-xl bg-zinc-950 text-white text-sm py-3 px-5 whitespace-nowrap"><span className="text-emerald-300 mr-2">✓</span>Day saved</div>}
-                  {dayReady?<Studio key={dayDate} saveDay={()=>void saveMyDay({},true)} date={dayDate} shared={shareToSocial}
+                  {clearing?<p>Clearing day…</p>:dayReady?<Studio key={dayDate} saveDay={()=>void saveMyDay({},true)} date={dayDate} shared={shareToSocial}
                     value={{mood,note:dayNote,image:dayImage,template:postcardTemplate}}
                     update={(patch,save=true)=>{
                       if(patch.mood!==undefined)setMood(patch.mood);
@@ -802,6 +916,7 @@ export default function Home() {
                  <button className="font-semibold text-indigo-500 py-2" disabled={publishing||!dayReady} onClick={()=>setShowShareConfirm(true)}>Update Social</button></>:
                  "Private by default. Sharing makes your post, photos and location visible to others on Social."}
                 </div>
+                {dayReady&&<button className="text-sm text-red-600 dark:text-red-400 mb-4 py-2" disabled={clearing||publishing} onClick={clearDay}>Clear My Day</button>}
                 {dayReady&&<details className="py-3 border-y border-slate-200 dark:border-zinc-700">
                  <summary className="cursor-pointer font-medium text-sm">Version history · {versions.length}</summary>
                  {!versions.length&&<p className="text-xs py-2">Earlier versions will appear here after you edit a saved day.</p>}
