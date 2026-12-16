@@ -65,6 +65,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [showInvite, setShowInvite] = useState(false);
   const [chatInput, setChatInput] = useState("");
+  const strokeId = useRef<string | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [resizing, setResizing] = useState<{ tableId: string; type: "col" | "row"; index: number; start: number; startSize: number } | null>(null);
 
@@ -110,8 +111,8 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       if (containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
         setSize({
-          width: Math.max(320, rect.width - 16),
-          height: Math.max(320, rect.height - 16),
+          width: Math.max(100, rect.width - 10),
+          height: Math.max(80, rect.height - 10),
         });
       }
     };
@@ -406,6 +407,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       setObjects((prev) => [...prev, { id, type: "line", points: [pos.x - 40, pos.y, pos.x + 40, pos.y], stroke: strokeColor, strokeWidth }]);
       setTool("select");
     } else if (tool === "brush" || tool === "pencil") {
+      strokeId.current = id;
       setIsDrawing(true);
       setObjects((prev) => [
         ...prev,
@@ -440,14 +442,13 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     if (!isDrawing || (tool !== "brush" && tool !== "pencil")) return;
     const pos = getPointer();
     if (!pos) return;
-    setObjects((prev) => {
-      const last = prev[prev.length - 1];
-      if (!last || last.type !== "freehand") return prev;
-      return [...prev.slice(0, -1), { ...last, points: [...last.points, pos.x, pos.y] }];
-    });
+    const active = strokeId.current;
+    setObjects(prev => prev.map(o => o.id === active && o.type === "freehand"
+      ? { ...o, points: [...o.points, pos.x, pos.y] } : o));
   };
 
   const handlePointerUp = () => {
+    strokeId.current = null;
     setIsDrawing(false);
     setResizing(null);
   };
@@ -532,7 +533,8 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     return arr.filter((o) => o && typeof o.id === "string" && typeof o.type === "string");
   };
 
-  const sync = useCanvasSync(sharedId, objects, writable, serializeCanvas, deserializeCanvas,
+  const [viewers, setViewers] = useState<string[]>([]);
+  const { session: sync, visible } = useCanvasSync(sharedId, objects, writable, viewers.length > 1, serializeCanvas, deserializeCanvas,
     items => {
       loadedNoteId.current = currentNoteId ?? null;
       setReady(true);
@@ -738,7 +740,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
 
 
   // Presence: track who is viewing
-  const [viewers, setViewers] = useState<string[]>([]);
+
   useEffect(() => {
     if (!currentNoteId || !userId) return;
     const channel = supabase.channel(`presence:${currentNoteId}`, {
@@ -983,7 +985,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
   const selectedTable = objects.find((o) => o.id === selectedId && o.type === "table") as Extract<CanvasObject, { type: "table" }> | undefined;
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full min-h-0 overflow-y-auto overscroll-contain">
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
 
       <div className="flex flex-wrap items-center gap-1 px-2 py-1 border-b bg-white dark:bg-zinc-900 text-sm shrink-0 overflow-x-auto max-h-24">
@@ -1143,7 +1145,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         </div>
       </div>
 
-      <div ref={containerRef} className="flex-1 relative overflow-hidden bg-white p-1" style={{ minHeight: "55vh" }}>
+      <div ref={containerRef} className="flex-1 min-h-[100px] relative overflow-auto bg-white p-1">
         {!canEdit && (
           <div className="absolute top-2 left-2 z-10 bg-amber-100 text-amber-800 text-xs px-2 py-1 rounded-full">Read-only</div>
         )}
@@ -1163,7 +1165,24 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         <Stage
           ref={stageRef}
           width={size.width}
-          height={size.height}
+          height={Math.max(size.height, ...visible.map(o => "points" in o ?
+            o.points.reduce((max, v, i) => i % 2 ? Math.max(max, v + 16) : max, 0)
+            : o.y + ("height" in o ? o.height : "radius" in o ? o.radius : 60)))}
+          onDragMove={e => {
+            if (!canEdit || tool !== "select") return;
+            const id = e.target.id();
+            const { x, y } = e.target.position();
+            setObjects(prev => prev.map(o => o.id === id && "x" in o ? { ...o, x, y } : o));
+          }}
+          onDragEnd={e => {
+            if (!canEdit || tool !== "select") return;
+            const id = e.target.id();
+            const { x, y } = e.target.position();
+            if (!objects.some(o => o.id === id && "points" in o)) return;
+            e.target.position({ x: 0, y: 0 });
+            setObjects(prev => prev.map(o => o.id === id && "points" in o
+              ? { ...o, points: o.points.map((v, i) => v + (i % 2 ? y : x)) } : o));
+          }}
           onMouseDown={handlePointerDown}
           onMouseMove={handlePointerMove}
           onMouseUp={handlePointerUp}
@@ -1174,7 +1193,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           style={{ background: "#ffffff", borderRadius: "0.5rem", boxShadow: "0 1px 3px rgb(0 0 0 / 0.08)", touchAction: "none" }}
         >
           <Layer>
-            {objects.map((obj) => {
+            {visible.map((obj) => {
               const common = { id: obj.id, draggable: canEdit && tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id), onContextMenu: (e: any) => handleContextMenu(e, obj.id) };
               if (obj.type === "rect") return <Rect key={obj.id} {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} fill={obj.fill} />;
               if (obj.type === "circle") return <Circle key={obj.id} {...common} x={obj.x} y={obj.y} radius={obj.radius} fill={obj.fill} />;
@@ -1377,12 +1396,12 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
           {chatOpen && (
             <div className="px-4 pb-3">
               {chatError && <div role="alert" className="text-sm text-red-600">{chatError}</div>}
-              <div ref={chatList} className="h-32 overflow-y-auto border rounded-lg p-2 mb-2 text-sm space-y-1 bg-zinc-50 dark:bg-zinc-950">
+              <div ref={chatList} className="h-[clamp(48px,14dvh,128px)] overflow-y-auto overscroll-contain break-words border rounded-lg p-2 mb-2 text-sm space-y-1 bg-zinc-50 dark:bg-zinc-950">
                 {messages.length === 0 && <div className="text-zinc-400 text-center py-4">No messages yet. Say hi!</div>}
                 {messages.map((m) => (
                   <div key={m.id} className="flex gap-2">
                     <span className="font-medium text-xs w-24 shrink-0 truncate">{m.from}</span>
-                    <span className="flex-1">
+                    <span className="min-w-0 flex-1 break-all">
                       {m.text}
                       {m.image && <img src={m.image} alt="" className="mt-1 max-h-32 rounded-lg" />}
                     </span>
@@ -1396,13 +1415,16 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && sendChat()}
                   placeholder="Type a message…"
-                  className="flex-1 px-3 py-1.5 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  aria-label="Chat message"
+                  onFocus={e => e.currentTarget.scrollIntoView({ block: "nearest" })}
+                  onKeyDownCapture={e => { if (e.key !== "Enter") e.stopPropagation(); }}
+                  className="min-w-0 flex-1 px-3 py-1.5 text-base sm:text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <label className="p-2 rounded-lg border cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-800" title="Share image">
                   <ImageIcon size={16} />
                   <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) sendChatImage(f); e.target.value = ""; }} />
                 </label>
-                <button onClick={sendChat} className="p-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700">
+                <button aria-label="Send message" onClick={sendChat} className="p-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700">
                   <Send size={16} />
                 </button>
               </div>

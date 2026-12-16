@@ -613,7 +613,7 @@ export default function Home() {
         )}
 
         {/* Content area */}
-        <main className="flex-1 overflow-hidden relative">
+        <main className="flex-1 min-h-0 overflow-hidden relative">
           {space === "notes" && view === "notes" && (
             <div className="h-full overflow-auto p-6">
               <div className="mb-4 flex items-center gap-2">
