@@ -20,6 +20,7 @@ const styles=[
 ];
 let stopCurrent:(()=>void)|undefined;
 function Player({id}:{id:number}){
+ const [failure,warn]=useState("");
  const [playing,set]=useState(false);
  const stop=useRef<(()=>void)|null>(null);
  useEffect(()=>()=>stop.current?.(),[id]);
@@ -28,21 +29,25 @@ function Player({id}:{id:number}){
  function play(){
   if(playing){stop.current?.();return}
   stopCurrent?.();
-  const ctx=new AudioContext();
-  void ctx.resume();
+  warn("");
   const beat=60/([112,64,70,96,88,78,134,76][Math.floor(id/2)]+id%2*6);
   const root=[60,57,62,65,55,58,59,52][Math.floor(id/2)]+id%2*2;
   const minor=[1,4,7].includes(Math.floor(id/2));
   const chords=minor?[[0,3,7],[-4,0,3],[-9,-5,-2],[-2,2,5]]:[[0,4,7],[-5,-1,2],[-3,0,4],[-7,-3,0]];
+  // Build a PCM clip synchronously so play() stays inside the user gesture on mobile.
+  const rate=22050, frames=Math.ceil((32*beat+1)*rate);
+  const pcm=new Float32Array(frames);
   function tone(n:number,t:number,length:number,v:number,bass=false){
-   const osc=ctx.createOscillator(),gain=ctx.createGain();
-   osc.type=bass?"sine":id%2?"triangle":"sine";
-   osc.frequency.value=440*2**((n-69)/12);
-   gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(v,t+.03);
-   gain.gain.exponentialRampToValueAtTime(.0001,t+length);
-   osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+length);
+   const omega=2*Math.PI*440*2**((n-69)/12)/rate;
+   const offset=Math.round(t*rate),len=Math.min(frames-offset,Math.ceil(length*rate));
+   const decay=Math.exp(-6/len);
+   let amplitude=v;
+   for(let i=0;i<len;i++){
+    pcm[offset+i]+=Math.sin(i*omega)*amplitude*Math.min(1,i/(rate*.02))*(bass?1:.88);
+    amplitude*=decay;
+   }
   }
-  const start=ctx.currentTime+.08;
+  const start=.02;
   for(let bar=0;bar<8;bar++){
    const c=chords[(bar*(id%2?3:1))%4],t=start+bar*4*beat;
    tone(root+c[0]-12,t,4*beat,.15,true);
@@ -50,19 +55,38 @@ function Player({id}:{id:number}){
    const motif=id%2?[2,1,0,1,2,0,1,0]:[0,1,2,1,0,2,1,2];
    motif.forEach((k,i)=>{if(i%2===0||beat<.6||bar%2)tone(root+12+c[(k+Math.floor(id/2)+bar)%3],t+i*beat/2,beat*1.4,.085)});
   }
-  set(true);
-  const finish=()=>{clearTimeout(timer);void ctx.close();set(false);stop.current=null;if(stopCurrent===finish)stopCurrent=undefined};
-  const timer=setTimeout(finish,(beat*32+1)*1000);
+  const buffer=new ArrayBuffer(44+frames*2),wav=new DataView(buffer);
+  const tag=(i:number,s:string)=>[...s].forEach((c,j)=>wav.setUint8(i+j,c.charCodeAt(0)));
+  tag(0,"RIFF");wav.setUint32(4,buffer.byteLength-8,true);tag(8,"WAVEfmt ");
+  wav.setUint32(16,16,true);wav.setUint16(20,1,true);wav.setUint16(22,1,true);
+  wav.setUint32(24,rate,true);wav.setUint32(28,2*rate,true);wav.setUint16(32,2,true);wav.setUint16(34,16,true);
+  tag(36,"data");wav.setUint32(40,frames*2,true);
+  pcm.forEach((v,i)=>wav.setInt16(44+i*2,Math.max(-1,Math.min(1,v*1.8))*32767,true));
+  const url=URL.createObjectURL(new Blob([buffer],{type:"audio/wav"}));
+  const audio=new Audio(url);
+  const finish=()=>{
+   if(stop.current!==finish)return;
+   audio.pause();URL.revokeObjectURL(url);set(false);stop.current=null;
+   if(stopCurrent===finish)stopCurrent=undefined;
+  };
   stop.current=stopCurrent=finish;
+  audio.onended=finish;
+  set(true);
+  audio.play().catch(()=>{if(stop.current===finish){finish();warn("Playback failed. Tap to retry.")}});
  }
- return <button type="button" className="text-sm font-medium py-2" onClick={play}>{playing?"■ Stop":"▶ Play"} · {song.name}</button>
+ return <button type="button" className="text-sm font-medium py-2" onClick={play}>{playing?"■ Stop":"▶ Play"} · {song.name} {failure}</button>
 }
 
 type Props={template?:string;note?:string;image?:string|null;mood?:string;weather?:string;date?:string;children?:ReactNode;
  onEdit?:(text:string)=>void;onSave?:()=>void;change?:(value:Extras,save?:boolean)=>void};
 export default function Postcard({template,note="",image,mood,weather,date,onEdit,onSave,change}:Props){
  const d=unpack(image);
- const [,name,color,background,mark,fontFamily]=styles.find(s=>s[0]===template)||styles[1];
+ const [,name,ink,base,mark,fontFamily]=styles.find(s=>s[0]===template)||styles[1];
+ const tint=d.colors?.[template||"cool"];
+ const rgb=tint?.slice(1).match(/../g)?.map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+ const color=rgb?(rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722>.22?"#10131b":"#ffffff"):ink;
+ const background=tint?"linear-gradient("+tint+"df,"+tint+"e8),"+base:base;
+ const face=({happy:"😊",sad:"😢",angry:"😠",neutral:"😐",romantic:"💕",peaceful:"🌿",focused:"🎯",creative:"✨",energetic:"⚡",reflective:"🌙"} as Record<string,string>)[mood||""]||mark;
  const [full,view]=useState<string>();
  const board=useRef<HTMLDivElement>(null);
  const clip="stamp"+useId().replace(/[^a-z0-9_-]/gi,"");
@@ -121,13 +145,14 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
    ...(template==="stamp"?{clipPath:"url(#"+clip+")",padding:28,boxShadow:"inset 0 0 0 19px #bfdbfe"}:{}),
    color,background,fontFamily,borderStyle:frame,borderWidth:frame==="solid"?1:5,borderColor:color+"55",borderRadius:template==="film"?3:18}} className="relative p-4 overflow-hidden shadow-sm">
    <div className="flex items-center justify-between gap-3 mb-3 text-xs uppercase tracking-widest">
-    <span>{mark} {mood}</span><span>{date||name}</span>
+    <span>{mark} {date||name}</span><span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 capitalize tracking-normal text-sm font-medium" style={{backgroundColor:color+"16"}}><span className="text-lg">{face}</span>{mood}</span>
    </div>
    {d.photos.length>0 && <div className="grid grid-cols-2 gap-1.5 mb-3">
     {d.photos.map((src,i)=><button type="button" key={i} onClick={()=>view(src)} className={i===0&&d.photos.length%2?"col-span-2":""}>
      <img alt={"Photo "+(i+1)} src={src} loading="lazy" className="w-full object-cover" style={{aspectRatio:d.photos.length===1?"4/3":i===0&&d.photos.length%2?"2/1":"1",borderRadius:template==="film"?0:8}}/>
     </button>)}
    </div>}
+   {!!d.photos.length&&<hr className="my-4 border-t" style={{borderColor:color+"55"}}/>}
    <div className="relative min-h-28 text-lg leading-relaxed whitespace-pre-wrap break-words">
     <p style={{visibility:onEdit?"hidden":"visible"}}>{note+"\u200b"}</p>
     {onEdit&&<textarea aria-label="My Day message" className="absolute inset-0 w-full h-full resize-none overflow-hidden bg-transparent p-0 border-0 placeholder:text-current placeholder:opacity-60" style={{color,font:"inherit",lineHeight:"inherit",overflowWrap:"break-word"}} placeholder="What made today yours?" value={note} onChange={e=>onEdit(e.target.value)} onBlur={onSave}/>}
@@ -192,7 +217,6 @@ export function Studio({value,update,date,shared,saveDay}:{saveDay:()=>void;valu
  const feelings=[["Sad",Frown],["Neutral",Meh],["Happy",Smile],["Angry",Angry]] as const;
  const tools=[["Photos",Images],["Design",Palette],["Music",Music],["Stickers",Sticker],["Details",SlidersHorizontal]] as const;
  return <div className="space-y-3 text-sm">
-  {shared && <p className="text-xs text-amber-700 dark:text-amber-300">Shared to Social · Changes are visible to others.</p>}
   <div className="flex items-center justify-between">
    <span className="font-medium">Mood</span>
    <button type="button" onMouseDown={e=>e.preventDefault()} disabled={busy} className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-violet-600 shadow-md shadow-indigo-500/20 hover:brightness-110 active:scale-95 disabled:opacity-50" onClick={saveDay}><Save size={16}/>Save day</button>
@@ -218,6 +242,7 @@ export function Studio({value,update,date,shared,saveDay}:{saveDay:()=>void;valu
      <Icon size={19} strokeWidth={1.7}/>{name}
    </button>)}
   </div>
+  {!!d.photos.length&&panel!=="Photos"&&<button type="button" className="text-indigo-600 dark:text-indigo-300 font-medium" onClick={()=>open("Photos")}>Edit photos · {d.photos.length}/8</button>}
   {panel==="Photos" && <>
   <div className="flex gap-2 flex-wrap">
    {(["Camera","Photo library","Files"] as const).map((label,i)=>{
@@ -236,12 +261,19 @@ export function Studio({value,update,date,shared,saveDay}:{saveDay:()=>void;valu
    <button className="text-xs w-full py-1" disabled={!i} onClick={()=>change({...d,photos:[src,...d.photos.filter((_,j)=>i!==j)]})}>{i?"Set cover":"Cover"}</button>
   </div>)}</div>
   </>}
-  {panel==="Design" &&
+  {panel==="Design" && <>
   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">{styles.map(([id,name,color,background,mark,fontFamily])=>
    <button key={id} type="button" aria-pressed={template===id} onClick={()=>update({template:id})} style={{background,color,fontFamily,...(id==="stamp"?{border:"4px dotted #93c5fd"}:{})}} className={"rounded-lg h-16 border text-sm "+(id===template?"ring-2 ring-offset-1 ring-indigo-500":"")}>
     <span className="block text-xl">{mark}</span>{name}
    </button>)}</div>
-  }
+  <div className="flex flex-wrap items-center gap-2">
+   <label className="flex items-center gap-2">Template color
+    <input type="color" value={d.colors?.[template]||"#6366ff"} onChange={e=>change({...d,colors:{...d.colors,[template]:e.target.value}},false)} onBlur={()=>update({})}/>
+   </label>
+   {["#282741","#2563eb","#047857","#fde68a","#fac5d6","#e4daff"].map(c=><button key={c} aria-label={"Use "+c} className="w-7 h-7 rounded-full shadow-sm" style={{background:c}} onClick={()=>change({...d,colors:{...d.colors,[template]:c}})}/>)}
+   <button onClick={()=>{const colors={...d.colors};delete colors[template];change({...d,colors})}}>Reset</button>
+  </div>
+  </>}
   {panel==="Music" && <section className="border-y py-3 space-y-2">
    <div className="flex justify-between items-center"><h3 className="font-semibold">Music</h3>
     <select aria-label="Music mood" className={field} value={group} onChange={e=>filter(e.target.value)}>{moods.map(m=><option key={m}>{m}</option>)}</select>
