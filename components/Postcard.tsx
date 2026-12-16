@@ -1,109 +1,177 @@
-import { useId, type ReactNode } from "react";
+"use client";
+import {useState,useRef,useEffect,type ReactNode} from "react";
+import {tracks,moods,pack,unpack,photo,type Extras} from "../lib/day";
+import {Camera,Images,FolderOpen} from "lucide-react";
 
-type Props = {
-  template?: string; note?: string; image?: string | null; mood?: string;
-  weather?: string; children?: ReactNode; onEdit?: (text:string)=>void; onSave?: ()=>void;
-};
+const styles=[
+ ["cool","Coastal","#153961","linear-gradient(145deg,#e0f5ff,#a7d8f7)","☼","sans-serif"],
+ ["metal","Metal","#fafafa","repeating-linear-gradient(120deg,#191a1c,#45484c 2px,#202328 5px)","✠","Impact, fantasy"],
+ ["vintage","Vintage","#653a21","radial-gradient(ellipse at center,#fff1cd,#e8c89a)","✉","Georgia, serif"],
+ ["film","35mm","#ffd290","linear-gradient(130deg,#271c17,#121011)","◉","monospace"],
+ ["love","Rose","#771743","linear-gradient(135deg,#ffe4eb,#f8bfd4)","♡","Georgia, serif"],
+ ["dark","Midnight","#e0e7ff","radial-gradient(circle at top right,#40347b,#101529 65%)","☾","serif"],
+ ["paper","Journal","#254367","repeating-linear-gradient(#fcfaf3 0 25px,#ccdbea 25px 26px)","✎","cursive"],
+ ["mint","Botanical","#194636","linear-gradient(35deg,#b6d6b3,#eef6df)","❧","Georgia, serif"],
+ ["pop","Pop art","#211832","repeating-radial-gradient(circle at top left,#ffdb45 0 20px,#ffcc39 21px 40px)","★","Impact, sans-serif"],
+ ["neon","Neon","#83fff1","linear-gradient(115deg,#111827,#471263)","ϟ","monospace"],
+ ["clay","Terracotta","#ffeed8","linear-gradient(145deg,#8b382b,#ac4c2a)","◒","Georgia, serif"],
+ ["snow","Minimal","#212126","#fafafa","•","sans-serif"]
+];
+let stopCurrent:(()=>void)|undefined;
+function Player({id}:{id:number}){
+ const [playing,set]=useState(false);
+ const stop=useRef<(()=>void)|null>(null);
+ useEffect(()=>()=>stop.current?.(),[id]);
+ const song=tracks[id];
+ if(!song)return null;
+ function play(){
+  if(playing){stop.current?.();return}
+  stopCurrent?.();
+  const ctx=new AudioContext();
+  void ctx.resume();
+  const beat=60/([112,64,70,96,88,78,134,76][Math.floor(id/2)]+id%2*6);
+  const root=[60,57,62,65,55,58,59,52][Math.floor(id/2)]+id%2*2;
+  const minor=[1,4,7].includes(Math.floor(id/2));
+  const chords=minor?[[0,3,7],[-4,0,3],[-9,-5,-2],[-2,2,5]]:[[0,4,7],[-5,-1,2],[-3,0,4],[-7,-3,0]];
+  function tone(n:number,t:number,length:number,v:number,bass=false){
+   const osc=ctx.createOscillator(),gain=ctx.createGain();
+   osc.type=bass?"sine":id%2?"triangle":"sine";
+   osc.frequency.value=440*2**((n-69)/12);
+   gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(v,t+.03);
+   gain.gain.exponentialRampToValueAtTime(.0001,t+length);
+   osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+length);
+  }
+  const start=ctx.currentTime+.08;
+  for(let bar=0;bar<8;bar++){
+   const c=chords[(bar*(id%2?3:1))%4],t=start+bar*4*beat;
+   tone(root+c[0]-12,t,4*beat,.15,true);
+   c.forEach(n=>tone(root+n,t,4*beat,.055));
+   const motif=id%2?[2,1,0,1,2,0,1,0]:[0,1,2,1,0,2,1,2];
+   motif.forEach((k,i)=>{if(i%2===0||beat<.6||bar%2)tone(root+12+c[(k+Math.floor(id/2)+bar)%3],t+i*beat/2,beat*1.4,.085)});
+  }
+  set(true);
+  const finish=()=>{clearTimeout(timer);void ctx.close();set(false);stop.current=null;if(stopCurrent===finish)stopCurrent=undefined};
+  const timer=setTimeout(finish,(beat*32+1)*1000);
+  stop.current=stopCurrent=finish;
+ }
+ return <button type="button" className="text-sm font-medium py-2" onClick={play}>{playing?"■ Stop":"▶ Play"} · {song.name}</button>
+}
 
-export default function Postcard({template:postcardTemplate, note:dayNote="", image:dayImage,
-  mood, weather, children, onEdit, onSave}: Props) {
-  const clip = "stamp" + useId().replace(/[^a-z0-9_-]/gi,"");
-  return (
-    <div className="mx-3 mb-4">
-      <svg width="0" height="0" className="absolute">
-        <defs>
-          <clipPath id={clip} clipPathUnits="objectBoundingBox">
-            <path d="M0.04,0.02 
-              Q0.06,0 0.08,0.02 Q0.10,0 0.12,0.02 Q0.14,0 0.16,0.02 Q0.18,0 0.20,0.02 
-              Q0.22,0 0.24,0.02 Q0.26,0 0.28,0.02 Q0.30,0 0.32,0.02 Q0.34,0 0.36,0.02 
-              Q0.38,0 0.40,0.02 Q0.42,0 0.44,0.02 Q0.46,0 0.48,0.02 Q0.50,0 0.52,0.02 
-              Q0.54,0 0.56,0.02 Q0.58,0 0.60,0.02 Q0.62,0 0.64,0.02 Q0.66,0 0.68,0.02 
-              Q0.70,0 0.72,0.02 Q0.74,0 0.76,0.02 Q0.78,0 0.80,0.02 Q0.82,0 0.84,0.02 
-              Q0.86,0 0.88,0.02 Q0.90,0 0.92,0.02 Q0.94,0 0.96,0.02 
-              L0.98,0.04 
-              Q1,0.06 0.98,0.08 Q1,0.10 0.98,0.12 Q1,0.14 0.98,0.16 Q1,0.18 0.98,0.20 
-              Q1,0.22 0.98,0.24 Q1,0.26 0.98,0.28 Q1,0.30 0.98,0.32 Q1,0.34 0.98,0.36 
-              Q1,0.38 0.98,0.40 Q1,0.42 0.98,0.44 Q1,0.46 0.98,0.48 Q1,0.50 0.98,0.52 
-              Q1,0.54 0.98,0.56 Q1,0.58 0.98,0.60 Q1,0.62 0.98,0.64 Q1,0.66 0.98,0.68 
-              Q1,0.70 0.98,0.72 Q1,0.74 0.98,0.76 Q1,0.78 0.98,0.80 Q1,0.82 0.98,0.84 
-              Q1,0.86 0.98,0.88 Q1,0.90 0.98,0.92 Q1,0.94 0.98,0.96 
-              L0.96,0.98 
-              Q0.94,1 0.92,0.98 Q0.90,1 0.88,0.98 Q0.86,1 0.84,0.98 Q0.82,1 0.80,0.98 
-              Q0.78,1 0.76,0.98 Q0.74,1 0.72,0.98 Q0.70,1 0.68,0.98 Q0.66,1 0.64,0.98 
-              Q0.62,1 0.60,0.98 Q0.58,1 0.56,0.98 Q0.54,1 0.52,0.98 Q0.50,1 0.48,0.98 
-              Q0.46,1 0.44,0.98 Q0.42,1 0.40,0.98 Q0.38,1 0.36,0.98 Q0.34,1 0.32,0.98 
-              Q0.30,1 0.28,0.98 Q0.26,1 0.24,0.98 Q0.22,1 0.20,0.98 Q0.18,1 0.16,0.98 
-              Q0.14,1 0.12,0.98 Q0.10,1 0.08,0.98 Q0.06,1 0.04,0.98 
-              L0.02,0.96 
-              Q0,0.94 0.02,0.92 Q0,0.90 0.02,0.88 Q0,0.86 0.02,0.84 Q0,0.82 0.02,0.80 
-              Q0,0.78 0.02,0.76 Q0,0.74 0.02,0.72 Q0,0.70 0.02,0.68 Q0,0.66 0.02,0.64 
-              Q0,0.62 0.02,0.60 Q0,0.58 0.02,0.56 Q0,0.54 0.02,0.52 Q0,0.50 0.02,0.48 
-              Q0,0.46 0.02,0.44 Q0,0.42 0.02,0.40 Q0,0.38 0.02,0.36 Q0,0.34 0.02,0.32 
-              Q0,0.30 0.02,0.28 Q0,0.26 0.02,0.24 Q0,0.22 0.02,0.20 Q0,0.18 0.02,0.16 
-              Q0,0.14 0.02,0.12 Q0,0.12 0.02,0.10 Q0,0.08 0.02,0.06 Q0,0.04 0.02,0.02 Z" />
-          </clipPath>
-        </defs>
-      </svg>
+type Props={template?:string;note?:string;image?:string|null;mood?:string;weather?:string;date?:string;children?:ReactNode;
+ onEdit?:(text:string)=>void;onSave?:()=>void;change?:(value:Extras,save?:boolean)=>void};
+export default function Postcard({template,note="",image,mood,weather,date,onEdit,onSave,change}:Props){
+ const d=unpack(image);
+ const [,name,color,background,mark,fontFamily]=styles.find(s=>s[0]===template)||styles[0];
+ const [full,view]=useState<string>();
+ const board=useRef<HTMLDivElement>(null);
+ const drag=useRef<number|null>(null);
+ const frame=template==="metal"?"ridge":template==="vintage"?"double":template==="film"?"dashed":"solid";
+ return <div className="my-3">
+  <div ref={board} style={{color,background,fontFamily,borderStyle:frame,borderWidth:frame==="solid"?1:5,borderColor:color+"55",borderRadius:template==="film"?3:18}} className="relative p-4 overflow-hidden shadow-sm">
+   <div className="flex items-center justify-between gap-3 mb-3 text-xs uppercase tracking-widest">
+    <span>{mark} {mood}</span><span>{date||name}</span>
+   </div>
+   {d.photos.length>0 && <div className="grid grid-cols-2 gap-1.5 mb-3">
+    {d.photos.map((src,i)=><button type="button" key={i} onClick={()=>view(src)} className={i===0&&d.photos.length%2?"col-span-2":""}>
+     <img alt={"Photo "+(i+1)} src={src} loading="lazy" className="w-full object-cover" style={{aspectRatio:d.photos.length===1?"4/3":i===0&&d.photos.length%2?"2/1":"1",borderRadius:template==="film"?0:8}}/>
+    </button>)}
+   </div>}
+   {onEdit?<textarea aria-label="My Day message" className="block w-full min-h-28 bg-transparent text-lg leading-relaxed placeholder:text-current placeholder:opacity-60" style={{color}} placeholder="What made today yours?" value={note} onChange={e=>onEdit(e.target.value)} onBlur={onSave}/>:<p className="text-lg whitespace-pre-wrap break-words">{note}</p>}
+   {d.signature && <p style={{fontFamily:"cursive"}} className="text-right text-xl break-words">— {d.signature}</p>}
+   <div className="flex justify-between items-center flex-wrap text-xs gap-2 mt-2">
+    <span>{[d.weather||weather,d.place].filter(Boolean).join(" · ")}</span>
+    {d.song!==null && <Player id={d.song}/>}
+   </div>
+   {d.stickers.map((s,i)=><span key={i} className="absolute select-none text-3xl" style={{left:s.x+"%",top:s.y+"%",transform:"translate(-50%,-50%)",touchAction:"none",pointerEvents:change?"auto":"none",cursor:"grab"}}
+    onPointerDown={e=>{drag.current=i;e.currentTarget.setPointerCapture(e.pointerId)}}
+    onPointerMove={e=>{
+     if(drag.current!==i||!board.current)return;
+     const r=board.current.getBoundingClientRect();
+     const pos=(v:number)=>Math.min(94,Math.max(6,v*100));
+     change?.({...d,stickers:d.stickers.map((a,j)=>j===i?{...a,x:pos((e.clientX-r.left)/r.width),y:pos((e.clientY-r.top)/r.height)}:a)},false);
+    }} onLostPointerCapture={()=>{if(drag.current===i){drag.current=null;onSave?.()}}}>{s.icon}</span>)}
+  </div>
+  {full && <div role="dialog" aria-label="Photo viewer" className="fixed inset-0 z-[90] bg-black/95 flex items-center justify-center" onClick={e=>{e.stopPropagation();view(undefined)}}>
+   <button autoFocus onKeyDown={e=>{if(e.key==="Escape")view(undefined)}} className="absolute right-4 top-4 text-white p-3">Close ×</button>
+   <img alt="Full photo" src={full} className="max-h-[92dvh] max-w-full object-contain"/>
+  </div>}
+ </div>
+}
 
-      <div
-        className="relative"
-        style={{
-          filter: "drop-shadow(0 6px 16px rgba(0,0,0,0.12))",
-        }}
-      >
-        <div
-          className="p-3"
-          style={{
-            clipPath: "url(#" + clip + ")",
-            background: postcardTemplate === "love" ? "#fce7f3" :
-                        postcardTemplate === "dark" ? "#18181b" : "#dbeafe",
-          }}
-        >
-          <div
-            className="rounded-lg overflow-hidden"
-            style={{
-              background: postcardTemplate === "love" ? "#fff1f2" :
-                          postcardTemplate === "dark" ? "#09090b" : "#eff6ff",
-            }}
-          >
-            {/* Photo */}
-            <div className="aspect-[4/3] relative bg-zinc-200 group">
-              <img
-                src={dayImage || "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=800&q=80"}
-                alt="Postcard"
-                className="w-full h-full object-cover"
-              />
-              {children}
-            </div>
-
-            {/* Text */}
-            <div className="px-4 pt-3 pb-1">
-              <textarea
-                value={dayNote}
-                readOnly={!onEdit}
-                aria-label="Postcard message"
-                onChange={(e) => onEdit?.(e.target.value)}
-                onBlur={onSave}
-                className="w-full text-[16px] leading-snug bg-transparent resize-none outline-none min-h-[64px] italic [field-sizing:content]"
-                style={{
-                  fontFamily: "Georgia, 'Times New Roman', serif",
-                  color: postcardTemplate === "love" ? "#9d174d" :
-                         postcardTemplate === "dark" ? "#e4e4e7" : "#1e40af",
-                }}
-                placeholder={onEdit ? "Write about your day..." : ""}
-              />
-            </div>
-
-            {/* Mood badge */}
-            <div className="px-4 pb-3">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
-                <span>{mood==="focused"?"🎯":mood==="peaceful"?"🌿":"💡"}</span>
-                <span>{mood==="focused"?"Focused":mood==="peaceful"?"Peaceful":"Creative & Inspired"}{weather ? ` · ${weather}` : ""}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+type Day={mood:string;template:string;note:string;image:string|null};
+export function Studio({value,update,date,shared}:{value:Day;update:(patch:Partial<Day>,save?:boolean)=>void;date:string;shared:boolean}){
+ const {mood,template,image}=value;
+ const d=unpack(image);
+ const change=(data:Extras,save=true)=>update({image:pack(data)},save);
+ const [category,filter]=useState("");
+ const [busy,working]=useState(false);
+ const [notice,report]=useState("");
+ const active=useRef(true);
+ const latest=useRef({d,change});
+ latest.current={d,change};
+ useEffect(()=>{active.current=true;return()=>{active.current=false}},[]);
+ async function add(files:File[]){
+  if(!files.length||busy)return;
+  working(true);report("");
+  const space=8-d.photos.length;
+  const added:string[]=[];
+  const rejected:string[]=[];
+  for(const f of files.slice(0,space)){
+   try{added.push(await photo(f))}catch{rejected.push(f.name)}
+  }
+  if(!active.current)return;
+  const now=latest.current;
+  if(added.length)now.change({...now.d,photos:[...now.d.photos,...added]});
+  report([files.length>space?"Up to 8 photos per day.":"",rejected.length?"Could not open "+rejected.join(", "):""].join(" ").trim());
+  working(false);
+ }
+ const field="rounded-lg border px-2 py-2 bg-transparent min-w-0";
+ const selected="bg-indigo-600 text-white border-indigo-600";
+ const group=category||moods.find(m=>m.toLowerCase()===mood)||"Happy";
+ return <div className="space-y-3 text-sm">
+  {shared && <p className="text-xs text-amber-700 dark:text-amber-300">Shared to Social · Changes are visible to others.</p>}
+  <div className="flex gap-2 items-center"><label htmlFor="day-feeling" className="font-semibold">Mood</label>
+   <select id="day-feeling" className={field} value={mood} onChange={e=>update({mood:e.target.value})}>{moods.map(m=><option key={m} value={m.toLowerCase()}>{m}</option>)}</select>
+   <button type="button" className="ml-auto text-indigo-600 dark:text-indigo-300" onClick={()=>update({})}>Save day</button>
+  </div>
+  <Postcard {...value} date={date} change={change} onEdit={note=>update({note},false)} onSave={()=>update({})}/>
+  <div className="flex gap-2 flex-wrap">
+   {(["Camera","Photo library","Files"] as const).map((label,i)=>{
+    const Icon=[Camera,Images,FolderOpen][i];
+    return <label key={label} className={field+" flex gap-1 items-center cursor-pointer focus-within:ring-2"}>
+     <Icon size={16}/>{label}
+     <input type="file" className="sr-only" aria-label={label} accept={i===2?undefined:"image/*"} capture={i===0?"environment":undefined} multiple={i!==0} disabled={busy||d.photos.length>=8}
+      onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void add(files)}}/>
+    </label>
+   })}
+  </div>
+  <p role="status" className="text-xs">{busy?"Preparing photos…":notice||d.photos.length+" / 8 photos · Tap to enlarge"}</p>
+  <div className="flex gap-2 overflow-x-auto">{d.photos.map((src,i)=><div key={i} className="relative shrink-0">
+   <button type="button" aria-label={"Remove photo "+(i+1)} className="absolute right-0 rounded-full bg-black/80 text-white w-6 h-6" onClick={()=>change({...d,photos:d.photos.filter((_,j)=>i!==j)})}>×</button>
+   <img src={src} className="rounded-lg w-20 h-16 object-cover" alt=""/>
+   <button className="text-xs w-full py-1" disabled={!i} onClick={()=>change({...d,photos:[src,...d.photos.filter((_,j)=>i!==j)]})}>{i?"Set cover":"Cover"}</button>
+  </div>)}</div>
+  <h3 className="font-semibold">Postcard design</h3>
+  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">{styles.map(([id,name,color,background,mark,fontFamily])=>
+   <button key={id} type="button" aria-pressed={template===id} onClick={()=>update({template:id})} style={{background,color,fontFamily}} className={"rounded-lg h-16 border text-sm "+(id===template?"ring-2 ring-offset-1 ring-indigo-500":"")}>
+    <span className="block text-xl">{mark}</span>{name}
+   </button>)}</div>
+  <section className="border-y py-3 space-y-2">
+   <div className="flex justify-between items-center"><h3 className="font-semibold">Music</h3>
+    <select aria-label="Music mood" className={field} value={group} onChange={e=>filter(e.target.value)}>{moods.map(m=><option key={m}>{m}</option>)}</select>
+   </div>
+   {d.song!==null && <button className="text-indigo-600 dark:text-indigo-300" onClick={()=>change({...d,song:null})}>♫ {tracks[d.song].name} · Remove ×</button>}
+   {tracks.filter(t=>t.mood===group).map(t=><div key={t.id} className="flex justify-between items-center"><Player id={t.id}/>
+    <button className={field+(t.id===d.song?" "+selected:"")} onClick={()=>change({...d,song:t.id})}>{t.id===d.song?"Added":"Add"}</button>
+   </div>)}
+  </section>
+  <h3 className="font-semibold">Stickers <span className="font-normal text-xs">· Drag on the postcard</span></h3>
+  <div className="flex flex-wrap gap-1">{["❤️","🌙","🌻","⚡","✨","🦋","🎸","🔥","☕","🌧️","💀","🌈"].map(icon=>
+   <button className="text-xl p-1" key={icon} disabled={d.stickers.length>=12} onClick={()=>change({...d,stickers:[...d.stickers,{icon,x:18+20*(d.stickers.length%4),y:25+20*Math.floor(d.stickers.length/4)}]})}>{icon}</button>)}</div>
+  {d.stickers.length>0 && <div className="flex gap-1 flex-wrap">Remove {d.stickers.map((s,i)=><button key={i} className="border px-2 rounded" onClick={()=>change({...d,stickers:d.stickers.filter((_,j)=>j!==i)})}>{s.icon} ×</button>)}</div>}
+  <div className="grid grid-cols-2 gap-2 pb-4">{(["signature","weather","place"] as const).map(k=>
+   <label key={k} className={k==="signature"?"col-span-2":""}>{k==="place"?"Location":k==="weather"?"Weather":"Personal signature"}
+    <input className={field+" w-full mt-1"} maxLength={60} placeholder="Optional" value={d[k]} onChange={e=>change({...d,[k]:e.target.value},false)} onBlur={()=>update({})}/>
+   </label>)}</div>
+ </div>
 }
