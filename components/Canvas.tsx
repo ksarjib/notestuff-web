@@ -178,12 +178,12 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
       skipHistory.current = false;
       return;
     }
-    pushHistory(objects);
-  }, [objects]);
+    if (!isDrawing && !resizing) pushHistory(objects);
+  }, [objects, isDrawing, resizing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editingTextId || editingCell) return;
+      if (!canEdit || editingTextId || editingCell || (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable], [role=dialog]"))) return;
       if ((e.metaKey || e.ctrlKey) && e.key === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -204,7 +204,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, editingTextId, editingCell, historyIndex, history]);
+  }, [selectedId, editingTextId, editingCell, historyIndex, history, canEdit]);
 
   const startTextEdit = (id: string, text: string, x: number, y: number, fontSize = 18) => {
     const placeholders = ["My Note Title", "Double-click text to edit", "Heading", "• ", ""];
@@ -470,6 +470,7 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
     transformerRef.current?.nodes([]);
   };
 
+  const [decision, ask] = useState<null | ((answer: "save" | "discard" | "stay") => void)>(null);
   const draftKey = "notestuff:draft:new:" + userId;
   const initialObjects = useRef(objects);
   const restored = useRef(false);
@@ -802,10 +803,12 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
         return true;
       }
       if (!dirty) return true;
-      if (confirm("Save this note before leaving? Choose Cancel for discard options.")) {
+      const answer = await new Promise<"save" | "discard" | "stay">(resolve => ask(() => resolve));
+      ask(null);
+      if (answer === "save") {
         return (await performSave(true)) === true;
       }
-      if (!confirm("Discard this draft? Choose Cancel to keep editing.")) return false;
+      if (answer !== "discard") return false;
       localStorage.removeItem(draftKey);
       window.dispatchEvent(new CustomEvent("note-title", {detail:"Untitled Note"}));
       return true;
@@ -987,6 +990,17 @@ export default function Canvas({ userId, currentNoteId, title, displayName, onSa
 
   return (
     <div className="flex flex-col h-full min-h-0 overflow-y-auto overscroll-contain">
+      {decision && <div className="fixed inset-0 z-[100] bg-black/45 grid place-items-center p-4" onKeyDown={e=>{if(e.key==="Escape") decision("stay");}}>
+        <section role="dialog" aria-modal="true" aria-label="Save new note" className="bg-white dark:bg-zinc-900 rounded-2xl p-5 w-full max-w-sm shadow-xl">
+          <h2 className="font-semibold text-lg">Save this note?</h2>
+          <p className="text-sm my-3 break-words">{title || "Untitled Note"} is a draft on this device. Discarding removes the draft.</p>
+          <div className="flex flex-wrap gap-2 justify-end items-center text-sm">
+            <button className="p-2 text-red-600" onClick={()=>decision("discard")}>Discard</button>
+            <button className="p-2" onClick={()=>decision("stay")}>Keep editing</button>
+            <button autoFocus className="px-4 py-2 rounded-lg bg-indigo-600 text-white" onClick={()=>decision("save")}>Save</button>
+          </div>
+        </section>
+      </div>}
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
 
       <div className="flex flex-wrap items-center gap-1 px-2 py-1 border-b bg-white dark:bg-zinc-900 text-sm shrink-0 overflow-x-auto max-h-24">

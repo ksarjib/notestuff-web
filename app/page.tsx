@@ -43,6 +43,8 @@ export default function Home() {
   const [mood, setMood] = useState("creative");
   const [dayNote, setDayNote] = useState("");
   const [shareToSocial, setShareToSocial] = useState(false);
+  const [settings, showSettings] = useState(false);
+  const [profileName, editName] = useState("");
   const [showShareConfirm, setShowShareConfirm] = useState(false);
   const [postcardTemplate, setPostcardTemplate] = useState<"cool" | "love" | "dark">("cool");
   const [dayImage, setDayImage] = useState<string | null>(null);
@@ -337,23 +339,27 @@ export default function Home() {
     if (!userId) return;
     const already = likedPosts.has(postId);
     if (already) {
-      await supabase.from("social_likes").delete().eq("post_id", postId).eq("user_id", userId);
+      const {error}=await supabase.from("social_likes").delete().eq("post_id", postId).eq("user_id", userId);
+      if(error) return alert(error.message);
       setLikedPosts((s) => { const n = new Set(s); n.delete(postId); return n; });
     } else {
-      await supabase.from("social_likes").insert({ post_id: postId, user_id: userId });
+      const {error}=await supabase.from("social_likes").insert({ post_id: postId, user_id: userId });
+      if(error) return alert(error.message);
       setLikedPosts((s) => new Set(s).add(postId));
     }
     loadSocialFeed();
   };
 
   const loadComments = async (postId: string) => {
-    const { data } = await supabase.from("social_comments").select("*").eq("post_id", postId).order("created_at");
+    const { data,error } = await supabase.from("social_comments").select("*").eq("post_id", postId).order("created_at");
+    if(error) return alert(error.message);
     setComments((c) => ({ ...c, [postId]: data || [] }));
   };
 
   const addComment = async (postId: string) => {
     if (!userId || !commentText.trim()) return;
-    await supabase.from("social_comments").insert({ post_id: postId, user_id: userId, text: commentText.trim() });
+    const {error}=await supabase.from("social_comments").insert({ post_id: postId, user_id: userId, text: commentText.trim() });
+    if(error) return alert(error.message);
     setCommentText("");
     loadComments(postId);
     loadSocialFeed();
@@ -566,7 +572,7 @@ export default function Home() {
           })}
         </nav>
         <div className="p-3 border-t space-y-1">
-          <button className="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm text-zinc-600 dark:text-zinc-400">
+          <button onClick={()=>{editName(displayName);showSettings(true);}} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm text-zinc-600 dark:text-zinc-400">
             <Settings size={16} /> Settings
           </button>
           <div className="flex items-center gap-2 px-3 py-2 text-sm">
@@ -847,7 +853,7 @@ export default function Home() {
                     <span className="text-sm font-medium flex items-center gap-1.5">
                       <span className="text-amber-500">✨</span> Share to Social Feed
                     </span>
-                    <button
+                    <button role="switch" aria-label="Make My Day public" aria-checked={shareToSocial} disabled={publishing}
                       onClick={() => {
                         if (publishing) return;
                         if (!shareToSocial) {
@@ -934,7 +940,7 @@ export default function Home() {
               <div className="max-w-lg mx-auto">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-xl font-bold">Friends Feed</h2>
-                  <button className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800"><Plus size={20} /></button>
+                  <button title="Create a My Day postcard" onClick={()=>setSpace("myday")} className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800"><Plus size={20} /></button>
                 </div>
                 <div className="relative mb-4">
                   <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search posts…" className="w-full pl-9 pr-3 py-2 rounded-full border bg-white dark:bg-zinc-900 text-sm" />
@@ -980,13 +986,19 @@ export default function Home() {
                           <button onClick={() => { setOpenComments(openComments === post.id ? null : post.id); if (openComments !== post.id) loadComments(post.id); }} className="flex items-center gap-1 hover:text-indigo-500">
                             <MessageCircle size={16} /> {post.comment_count || 0}
                           </button>
-                          <button className="flex items-center gap-1 hover:text-zinc-700"><Share2 size={16} /></button>
+                          <button title="Share post" onClick={async ()=>{
+                            const text=[post.title,post.content?.note,post.image_url?.startsWith("https://")?post.image_url:""].filter(Boolean).join("\n");
+                            try {
+                              if(navigator.share) await navigator.share({text});
+                              else {await navigator.clipboard.writeText(text);alert("Post copied");}
+                            } catch(e){if((e as Error).name!=="AbortError") alert("Unable to share this post.");}
+                          }} className="flex items-center gap-1 hover:text-zinc-700"><Share2 size={16} /></button>
                         </div>
                         {openComments === post.id && (
                           <div className="mt-3 pt-3 border-t space-y-2">
                             {(comments[post.id] || []).map((c: any) => (
                               <div key={c.id} className="text-sm">
-                                <span className="font-medium">{c.users?.email?.split("@")[0] || "Someone"}</span>
+                                <span className="font-medium">{c.user_id === userId ? "You" : "Member"}</span>
                                 <span className="text-zinc-600 dark:text-zinc-400"> {c.text}</span>
                               </div>
                             ))}
@@ -1032,12 +1044,25 @@ export default function Home() {
       </div>
 
       {/* Share confirmation dialog */}
+      {settings && <div className="fixed inset-0 z-[90] bg-black/40 grid place-items-center p-4">
+        <form className="w-full max-w-sm p-5 rounded-xl bg-white dark:bg-zinc-900 space-y-4" onSubmit={async e=>{
+          e.preventDefault();
+          if (!profileName.trim()) return;
+          const {error}=await supabase.auth.updateUser({data:{full_name:profileName.trim()}});
+          if(error) return alert(error.message);
+          setDisplayName(profileName.trim());showSettings(false);
+        }}>
+          <h2 className="font-semibold">Profile settings</h2>
+          <label className="block text-sm">Display name<input required maxLength={60} value={profileName} onChange={e=>editName(e.target.value)} className="mt-1 w-full border rounded-lg p-2 bg-transparent"/></label>
+          <div className="flex justify-end gap-4"><button type="button" onClick={()=>showSettings(false)}>Cancel</button><button className="px-4 py-2 rounded-lg bg-indigo-600 text-white">Save</button></div>
+        </form>
+      </div>}
       {showShareConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowShareConfirm(false)}>
           <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-semibold mb-2">Share to Social?</h3>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-5">
-              This will make your My Day postcard visible on the Social feed for friends to see. Are you sure you want to share it?
+              This will make your My Day postcard visible to everyone who can access Social. Are you sure you want to share it?
             </p>
             <div className="flex gap-2">
               <button
