@@ -1,7 +1,7 @@
 "use client";
 import {useState,useRef,useEffect,type ReactNode} from "react";
 import {tracks,moods,pack,unpack,photo,type Extras} from "../lib/day";
-import {Camera,Images,FolderOpen} from "lucide-react";
+import {Camera,Images,FolderOpen,Frown,Meh,Smile,Angry,Palette,Music,Sticker,SlidersHorizontal} from "lucide-react";
 
 const styles=[
  ["cool","Coastal","#153961","linear-gradient(145deg,#e0f5ff,#a7d8f7)","☼","sans-serif"],
@@ -127,14 +127,34 @@ export function Studio({value,update,date,shared}:{value:Day;update:(patch:Parti
  }
  const field="rounded-lg border px-2 py-2 bg-transparent min-w-0";
  const selected="bg-indigo-600 text-white border-indigo-600";
- const group=category||moods.find(m=>m.toLowerCase()===mood)||"Happy";
+ const group=category||moods.find(m=>m.toLowerCase()===mood)||(mood==="angry"?"Energetic":"Peaceful");
+ const [panel,open]=useState("");
+ const feelings=[["Sad",Frown],["Neutral",Meh],["Happy",Smile],["Angry",Angry]] as const;
+ const tools=[["Photos",Images],["Design",Palette],["Music",Music],["Stickers",Sticker],["Details",SlidersHorizontal]] as const;
  return <div className="space-y-3 text-sm">
   {shared && <p className="text-xs text-amber-700 dark:text-amber-300">Shared to Social · Changes are visible to others.</p>}
-  <div className="flex gap-2 items-center"><label htmlFor="day-feeling" className="font-semibold">Mood</label>
-   <select id="day-feeling" className={field} value={mood} onChange={e=>update({mood:e.target.value})}>{moods.map(m=><option key={m} value={m.toLowerCase()}>{m}</option>)}</select>
-   <button type="button" className="ml-auto text-indigo-600 dark:text-indigo-300" onClick={()=>update({})}>Save day</button>
+  <div className="flex items-center justify-between">
+   <span className="font-medium">Mood</span>
+   <button type="button" className="text-xs font-medium text-indigo-600 dark:text-indigo-300 py-1" onClick={()=>update({})}>Save day</button>
+  </div>
+  <div role="group" aria-label="Mood" className="grid grid-cols-4 gap-1 rounded-2xl bg-black/5 dark:bg-white/5 p-1">
+   {feelings.map(([label,Icon])=>{
+    const id=label.toLowerCase();
+    return <button type="button" key={id} aria-pressed={mood===id} onClick={()=>update({mood:id})}
+     className={"flex flex-col items-center gap-1 rounded-xl py-2 text-xs font-medium "+(mood===id?"bg-white text-indigo-700 shadow-sm dark:bg-zinc-700 dark:text-indigo-200":"text-zinc-600 dark:text-zinc-300")}>
+     <Icon size={22} strokeWidth={1.7}/>{label}
+    </button>
+   })}
   </div>
   <Postcard {...value} date={date} change={change} onEdit={note=>update({note},false)} onSave={()=>update({})}/>
+  <div role="group" aria-label="Customize postcard" className="grid grid-cols-5 gap-0.5">
+   {tools.map(([name,Icon])=><button type="button" key={name} aria-expanded={panel===name}
+    onClick={()=>open(panel===name?"":name)}
+    className={"flex flex-col gap-1 items-center py-2 rounded-lg text-[11px] font-medium "+(panel===name?"bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200":"hover:bg-black/5 dark:hover:bg-white/10")}>
+     <Icon size={19} strokeWidth={1.7}/>{name}
+   </button>)}
+  </div>
+  {panel==="Photos" && <>
   <div className="flex gap-2 flex-wrap">
    {(["Camera","Photo library","Files"] as const).map((label,i)=>{
     const Icon=[Camera,Images,FolderOpen][i];
@@ -151,12 +171,14 @@ export function Studio({value,update,date,shared}:{value:Day;update:(patch:Parti
    <img src={src} className="rounded-lg w-20 h-16 object-cover" alt=""/>
    <button className="text-xs w-full py-1" disabled={!i} onClick={()=>change({...d,photos:[src,...d.photos.filter((_,j)=>i!==j)]})}>{i?"Set cover":"Cover"}</button>
   </div>)}</div>
-  <h3 className="font-semibold">Postcard design</h3>
+  </>}
+  {panel==="Design" &&
   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">{styles.map(([id,name,color,background,mark,fontFamily])=>
    <button key={id} type="button" aria-pressed={template===id} onClick={()=>update({template:id})} style={{background,color,fontFamily}} className={"rounded-lg h-16 border text-sm "+(id===template?"ring-2 ring-offset-1 ring-indigo-500":"")}>
     <span className="block text-xl">{mark}</span>{name}
    </button>)}</div>
-  <section className="border-y py-3 space-y-2">
+  }
+  {panel==="Music" && <section className="border-y py-3 space-y-2">
    <div className="flex justify-between items-center"><h3 className="font-semibold">Music</h3>
     <select aria-label="Music mood" className={field} value={group} onChange={e=>filter(e.target.value)}>{moods.map(m=><option key={m}>{m}</option>)}</select>
    </div>
@@ -164,14 +186,16 @@ export function Studio({value,update,date,shared}:{value:Day;update:(patch:Parti
    {tracks.filter(t=>t.mood===group).map(t=><div key={t.id} className="flex justify-between items-center"><Player id={t.id}/>
     <button className={field+(t.id===d.song?" "+selected:"")} onClick={()=>change({...d,song:t.id})}>{t.id===d.song?"Added":"Add"}</button>
    </div>)}
-  </section>
+  </section>}
+  {panel==="Stickers" && <>
   <h3 className="font-semibold">Stickers <span className="font-normal text-xs">· Drag on the postcard</span></h3>
   <div className="flex flex-wrap gap-1">{["❤️","🌙","🌻","⚡","✨","🦋","🎸","🔥","☕","🌧️","💀","🌈"].map(icon=>
    <button className="text-xl p-1" key={icon} disabled={d.stickers.length>=12} onClick={()=>change({...d,stickers:[...d.stickers,{icon,x:18+20*(d.stickers.length%4),y:25+20*Math.floor(d.stickers.length/4)}]})}>{icon}</button>)}</div>
   {d.stickers.length>0 && <div className="flex gap-1 flex-wrap">Remove {d.stickers.map((s,i)=><button key={i} className="border px-2 rounded" onClick={()=>change({...d,stickers:d.stickers.filter((_,j)=>j!==i)})}>{s.icon} ×</button>)}</div>}
-  <div className="grid grid-cols-2 gap-2 pb-4">{(["signature","weather","place"] as const).map(k=>
+  </>}
+  {panel==="Details" && <div className="grid grid-cols-2 gap-2 pb-4">{(["signature","weather","place"] as const).map(k=>
    <label key={k} className={k==="signature"?"col-span-2":""}>{k==="place"?"Location":k==="weather"?"Weather":"Personal signature"}
     <input className={field+" w-full mt-1"} maxLength={60} placeholder="Optional" value={d[k]} onChange={e=>change({...d,[k]:e.target.value},false)} onBlur={()=>update({})}/>
-   </label>)}</div>
+   </label>)}</div>}
  </div>
 }
