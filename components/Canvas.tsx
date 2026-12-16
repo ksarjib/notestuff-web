@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Stage, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
+import { Stage, Arrow, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
 import {autoTag} from "../lib/noteKinds";
+import {useBack} from "../lib/useBack";
 import Konva from "konva";
 import type { ImageFrame } from "@/lib/imageFrames";
 import useImage from "use-image";
@@ -11,7 +12,7 @@ import { useCanvasSync } from "@/lib/useCanvasSync";
 import { useNoteChat } from "@/lib/useNoteChat";
 import { Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Eraser, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
 
-type Tool = "eraser" | "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
+type Tool = "arrow" | "doubleArrow" | "curve" | "eraser" | "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
 
 import {total, type Cell as TableCell, type Seed} from "../lib/templates";
 
@@ -20,7 +21,7 @@ type CanvasObject =
   | { id: string; type: "circle"; x: number; y: number; radius: number; fill: string }
   | { id: string; type: "oval"; x: number; y: number; radiusX: number; radiusY: number; fill: string }
   | { id: string; type: "triangle"; x: number; y: number; radius: number; fill: string }
-  | { id: string; type: "line"; points: number[]; stroke: string; strokeWidth: number }
+  | { id: string; type: "line"; variant?:"arrow"|"doubleArrow"|"curve"; points: number[]; stroke: string; strokeWidth: number }
   | { id: string; type: "text"; x: number; y: number; text: string; fontSize: number; fill: string; fontStyle?: string; fontWeight?: string }
   | { id: string; type: "freehand"; points: number[]; stroke: string; strokeWidth: number; tension: number }
   | { id: string; type: "image"; x: number; y: number; width: number; height: number; src: string }
@@ -76,6 +77,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [showInvite, setShowInvite] = useState(false);
   const [chatInput, setChatInput] = useState("");
+  const lineStart=useRef<{id:string;x:number;y:number}|null>(null);
   const strokeId = useRef<string | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [resizing, setResizing] = useState<{ tableId: string; type: "col" | "row"; index: number; start: number; startSize: number } | null>(null);
@@ -118,6 +120,8 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
     const list = chatList.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [messages.length, chatOpen]);
+  const [stickyTitle,setStickyTitle]=useState("");
+  const [stickyBody,setStickyBody]=useState("");
   const showTableDropdown = tool === "table";
   const pendingText = useRef<Extract<CanvasObject,{type:"text"}> | null>(null);
   const stickyField = useRef<"title"|"body">("title");
@@ -159,7 +163,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
-      if (shapesMenuRef.current && !shapesMenuRef.current.contains(e.target as Node)) setShowShapes(false);
+      if (!(e.target as HTMLElement).closest?.('button[title="Shapes"]') && shapesMenuRef.current && !shapesMenuRef.current.contains(e.target as Node)) setShowShapes(false);
     };
     document.addEventListener("mousedown", onClick);
     return () => document.removeEventListener("mousedown", onClick);
@@ -278,8 +282,8 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
         y: pos.y - 60,
         width: 200,
         height: 160,
-        title: "Sticky Note",
-        body: "Double-click to edit…",
+        title: stickyTitle.trim()||"Sticky Note",
+        body: stickyBody.trim()||"Tap to edit…",
         fill: "#fef08a",
       },
     ]);
@@ -427,10 +431,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
       createTextAt(pos, tool);
       return;
     }
-    if (tool === "table") {
-      createTableAt(pos, tableRows, tableCols);
-      return;
-    }
+    if(tool==="table"||tool==="sticky")return;
     if (tool === "select") { checkDeselect(e); return; }
 
     const id = crypto.randomUUID();
@@ -447,9 +448,13 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
     } else if (tool === "triangle") {
       setObjects((prev) => [...prev, { id, type: "triangle", x: pos.x, y: pos.y, radius: 40, fill: fillColor }]);
       setTool("select");
-    } else if (tool === "line") {
-      setObjects((prev) => [...prev, { id, type: "line", points: [pos.x - 40, pos.y, pos.x + 40, pos.y], stroke: strokeColor, strokeWidth }]);
-      setTool("select");
+    } else if (tool==="line"||tool==="arrow"||tool==="doubleArrow"||tool==="curve") {
+      const x=Math.max(55,pos.x), y=Math.max(45,pos.y);
+      const points=tool==="curve"?[x-50,y,x,y-35,x+50,y]:[x-50,y,x+50,y];
+      const variant=tool==="line"?undefined:tool;
+      setObjects(prev=>[...prev,{id,type:"line",variant,points,stroke:strokeColor,strokeWidth}]);
+      lineStart.current={id,x:pos.x,y:pos.y};
+      setIsDrawing(true);
     } else if (tool === "brush" || tool === "pencil") {
       strokeId.current = id;
       setIsDrawing(true);
@@ -531,6 +536,16 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
       return;
     }
 
+    const start=lineStart.current;
+    if(start){
+      const end=getPointer();
+      if(!end)return;
+      const dx=end.x-start.x,dy=end.y-start.y;
+      if(Math.hypot(dx,dy)<6)return;
+      const points=tool==="curve"?[start.x,start.y,start.x+dx/2+dy*.35,start.y+dy/2-dx*.35,end.x,end.y]:[start.x,start.y,end.x,end.y];
+      setObjects(prev=>prev.map(o=>o.id===start.id&&o.type==="line"?{...o,points}:o));
+      return;
+    }
     if (!isDrawing || (tool !== "brush" && tool !== "pencil")) return;
     const pos = getPointer();
     if (!pos) return;
@@ -540,6 +555,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
   };
 
   const handlePointerUp = () => {
+    if(lineStart.current){lineStart.current=null;setTool("select")}
     strokeId.current = null;
     setIsDrawing(false);
     setResizing(null);
@@ -623,7 +639,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
         case "circle": return { id: o.id, type: o.type, x: o.x, y: o.y, radius: o.radius, fill: o.fill };
         case "oval": return { id: o.id, type: o.type, x: o.x, y: o.y, radiusX: o.radiusX, radiusY: o.radiusY, fill: o.fill };
         case "triangle": return { id: o.id, type: o.type, x: o.x, y: o.y, radius: o.radius, fill: o.fill };
-        case "line": return { id: o.id, type: o.type, points: o.points, stroke: o.stroke, strokeWidth: o.strokeWidth };
+        case "line": return { variant:o.variant, id: o.id, type: o.type, points: o.points, stroke: o.stroke, strokeWidth: o.strokeWidth };
         case "freehand": return { id: o.id, type: o.type, points: o.points, stroke: o.stroke, strokeWidth: o.strokeWidth, tension: o.tension };
         case "text": return { id: o.id, type: o.type, x: o.x, y: o.y, text: o.text, fontSize: o.fontSize, fill: o.fill, fontStyle: o.fontStyle, fontWeight: o.fontWeight };
         case "image": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, src: o.src };
@@ -1072,6 +1088,15 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
     });
   };
 
+  useBack(!!decision||showInvite||showSaveModal||!!elementMenu||!!contextMenu||!!editingCell||!!editingTextId||showShapes||tool!=="select"||!!selectedId,()=>{
+    if(decision){decision("stay");return}
+    if(showInvite){setShowInvite(false);return}
+    if(showSaveModal){setShowSaveModal(false);return}
+    if(elementMenu||contextMenu){setElementMenu(null);setContextMenu(null);return}
+    if(editingCell||editingTextId){textEditRef.current?.blur();return}
+    if(showShapes||tool!=="select"){setShowShapes(false);setTool("select");return}
+    setSelectedId(null);transformerRef.current?.nodes([]);
+  },4);
   if (!mounted) return <div className="flex-1 flex items-center justify-center text-zinc-400">Loading note…</div>;
 
   const shapeTools: { id: Tool; label: string }[] = [
@@ -1080,6 +1105,9 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
     { id: "oval", label: "Oval" },
     { id: "triangle", label: "Triangle" },
     { id: "line", label: "Line" },
+    { id:"arrow",label:"Arrow →" },
+    { id:"doubleArrow",label:"Double arrow ↔" },
+    { id:"curve",label:"Curve ∿" },
   ];
 
   const selectedTable = objects.find((o) => o.id === selectedId && o.type === "table") as Extract<CanvasObject, { type: "table" }> | undefined;
@@ -1130,40 +1158,15 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
           <button title="Undo" disabled={!canEdit || historyIndex<=0} onClick={undo} className="p-2 disabled:opacity-40">↶</button>
           <button title="Redo" disabled={!canEdit || historyIndex>=history.length-1} onClick={redo} className="p-2 disabled:opacity-40">↷</button>
           {["text","heading","bullet"].includes(tool) && <span className="self-center text-xs">Tap canvas to type</span>}
-          {showTableDropdown && (
-            <div className="absolute left-40 top-12 z-40 bg-white dark:bg-zinc-900 border rounded-lg shadow-lg p-3 w-48">
-              <div className="text-xs font-medium mb-2">Table size</div>
-              <div className="flex gap-2 mb-2">
-                <div className="flex-1">
-                  <label className="block text-[10px] text-zinc-500">Rows</label>
-                  <input type="number" min={1} max={10} value={tableRows} onChange={(e) => setTableRows(Math.max(1, Math.min(10, Math.floor(Number(e.target.value)) || 1)))} className="w-full px-2 py-1 border rounded text-sm" />
-                </div>
-                <div className="flex-1">
-                  <label className="block text-[10px] text-zinc-500">Columns</label>
-                  <input type="number" min={1} max={10} value={tableCols} onChange={(e) => setTableCols(Math.max(1, Math.min(10, Math.floor(Number(e.target.value)) || 1)))} className="w-full px-2 py-1 border rounded text-sm" />
-                </div>
-              </div>
-              <div className="text-[10px] text-zinc-400">Click canvas to place</div>
-            </div>
-          )}
-
-          <div className="relative" ref={shapesMenuRef}>
+          <div className="relative" >
             <button
               title="Shapes"
               onClick={() => {setTool("select"); setShowShapes(s => !s);}}
-              className={`p-2 rounded-lg transition ${["rect","circle","oval","triangle","line"].includes(tool) ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}
+              className={`p-2 rounded-lg transition ${["rect","circle","oval","triangle","line","arrow","curve","doubleArrow"].includes(tool) ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}
             >
               <Shapes size={18} />
             </button>
-            {showShapes && (
-              <div className="absolute left-0 top-full mt-1 z-30 bg-white dark:bg-zinc-900 border rounded-lg shadow-lg py-1 min-w-[140px]">
-                {shapeTools.map((s) => (
-                  <button key={s.id} onClick={() => selectShape(s.id)} className="block w-full text-left px-3 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm">
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            )}
+
           </div>
 
           <button title="Image" onClick={() => fileInputRef.current?.click()} className="p-2 rounded-lg bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700">
@@ -1260,6 +1263,38 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
         </div>
       </div>
 
+      {["line","arrow","doubleArrow","curve"].includes(tool)&&<p className="text-xs py-1 text-center">Drag to draw or tap for a standard size</p>}
+      {showShapes&&<div ref={shapesMenuRef} className="flex flex-wrap gap-2 p-2 border-b text-sm">
+        {shapeTools.map(s=><button key={s.id} className="px-3 py-2 rounded-lg bg-indigo-50 text-indigo-800" onClick={()=>selectShape(s.id)}>{s.label}</button>)}
+      </div>}
+      {(showTableDropdown||tool==="sticky")&&<div className="p-3 border-b bg-white dark:bg-zinc-900 shrink-0">
+        <div className="max-w-sm mx-auto">
+        {showTableDropdown?<><div className="text-xs font-medium mb-2">Table size</div>
+              <div className="flex gap-2 mb-2">
+                <div className="flex-1">
+                  <label className="block text-[10px] text-zinc-500">Rows</label>
+                  <input type="number" min={1} max={10} value={tableRows} onChange={(e) => setTableRows(Math.max(1, Math.min(10, Math.floor(Number(e.target.value)) || 1)))} className="w-full px-2 py-1 border rounded text-sm" />
+                </div>
+                <div className="flex-1">
+                  <label className="block text-[10px] text-zinc-500">Columns</label>
+                  <input type="number" min={1} max={10} value={tableCols} onChange={(e) => setTableCols(Math.max(1, Math.min(10, Math.floor(Number(e.target.value)) || 1)))} className="w-full px-2 py-1 border rounded text-sm" />
+                </div>
+              </div>
+              </>:<>
+         <input className="w-full rounded-lg border p-2 mb-2" placeholder="Sticky note title" value={stickyTitle} onChange={e=>setStickyTitle(e.target.value)}/>
+         <textarea className="w-full rounded-lg border p-2" placeholder="Write a note…" value={stickyBody} onChange={e=>setStickyBody(e.target.value)}/>
+        </>}
+        <div className="flex justify-end gap-4 text-sm mt-2">
+         <button onClick={()=>setTool("select")}>Cancel</button>
+         <button className="px-4 py-2 rounded-lg bg-indigo-600 text-white" disabled={!canEdit} onClick={()=>{
+          const box=containerRef.current;
+          const x=(box?.scrollLeft||0)+Math.max(10,(size.width-(showTableDropdown?tableCols*110:200))/2);
+          const y=(box?.scrollTop||0)+28;
+          if(showTableDropdown)createTableAt({x,y},tableRows,tableCols);
+          else {createStickyAt({x:x+100,y:y+60});setStickyTitle("");setStickyBody("")}
+         }}>Add {showTableDropdown?"table":"sticky note"}</button>
+        </div></div>
+      </div>}
       <div ref={containerRef} className="flex-1 min-h-[100px] relative overflow-auto bg-white p-1">
         {!canEdit && (
           <div className="absolute top-2 left-2 z-10 bg-amber-100 text-amber-800 text-xs px-2 py-1 rounded-full">Read-only</div>
@@ -1315,7 +1350,8 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
               if (obj.type === "circle") return <Circle key={obj.id} {...common} x={obj.x} y={obj.y} radius={obj.radius} fill={obj.fill} />;
               if (obj.type === "oval") return <Ellipse key={obj.id} {...common} x={obj.x} y={obj.y} radiusX={obj.radiusX} radiusY={obj.radiusY} fill={obj.fill} />;
               if (obj.type === "triangle") return <RegularPolygon key={obj.id} {...common} x={obj.x} y={obj.y} sides={3} radius={obj.radius} fill={obj.fill} />;
-              if (obj.type === "line") return <Line key={obj.id} {...common} points={obj.points} stroke={obj.stroke} strokeWidth={obj.strokeWidth} lineCap="round" />;
+              if(obj.type==="line"&&(obj.variant==="arrow"||obj.variant==="doubleArrow"))return <Arrow key={obj.id} {...common} points={obj.points} stroke={obj.stroke} fill={obj.stroke} strokeWidth={obj.strokeWidth} pointerAtBeginning={obj.variant==="doubleArrow"} hitStrokeWidth={16}/>;
+              if (obj.type === "line") return <Line tension={obj.variant==="curve" ? 0.6 : 0} hitStrokeWidth={16} key={obj.id} {...common} points={obj.points} stroke={obj.stroke} strokeWidth={obj.strokeWidth} lineCap="round" />;
               if (obj.type === "freehand") return <Line key={obj.id} {...common} points={obj.points} stroke={obj.stroke} strokeWidth={obj.strokeWidth} tension={obj.tension} lineCap="round" lineJoin="round" />;
               if (obj.type === "text") return <Text key={obj.id} {...common} x={obj.x} y={obj.y} text={obj.text || " "} fontSize={obj.fontSize || 18} fill={obj.fill || "#111827"} fontStyle={obj.fontWeight || obj.fontStyle} onClick={() => tool==="select" && startTextEdit(obj.id, obj.text, obj.x, obj.y, obj.fontSize)} onTap={() => tool==="select" && startTextEdit(obj.id, obj.text, obj.x, obj.y, obj.fontSize)} />;
               if (obj.type === "image") return <CanvasImage key={obj.id} obj={obj} common={common} />;
