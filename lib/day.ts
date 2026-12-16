@@ -13,7 +13,10 @@ export function unpack(raw?:string|null):Extras{
  try{
   const d=JSON.parse(raw.slice(6));
   const str=(x:unknown)=>typeof x==="string"?x:"";
-  const colors=Object.fromEntries(Object.entries(d.colors||{}).filter(([key,val])=>/^[a-z]+$/.test(key)&&/^#[0-9a-f]{6}$/i.test(String(val))));
+  const colors:Record<string,string>={};
+  for(const [key,val] of Object.entries(d.colors||{})){
+    if(/^[a-z]+$/.test(key)&&typeof val==="string"&&/^#[0-9a-f]{6}$/i.test(val))colors[key]=val;
+  }
   return {...(Object.keys(colors).length?{colors}:{}),photos:Array.isArray(d.photos)?d.photos.filter((p:unknown)=>str(p).match(/^(https?:\/\/|data:image\/)/i)).slice(0,8):[],
     stickers:Array.isArray(d.stickers)?d.stickers.filter((s:Sticker)=>s&&typeof s.icon==="string"&&Number.isFinite(s.x)&&Number.isFinite(s.y)).slice(0,12):[],
     signature:str(d.signature),place:str(d.place),weather:str(d.weather),song:Number.isInteger(d.song)&&tracks[d.song]?d.song:null};
