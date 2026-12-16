@@ -9,13 +9,15 @@ import Postcard, {Studio} from "@/components/Postcard";
 import { groupPosts } from "@/lib/groupPosts";
 import type { Seed } from "@/lib/templates";
 import TemplatePicker from "@/components/TemplatePicker";
+import NoteTree from "@/components/NoteTree";
+import type {Category,Summary} from "@/lib/noteKinds";
 import Notebook from "@/components/Notebook";
 import { useState, useEffect, useRef } from "react";
 import Canvas from "@/components/Canvas";
 import { Menu, X, LogOut, Download, Trash2, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Settings, User, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
-type NoteSummary = { id: string; title: string; updated_at: string; canvas_data?: any; tags?: string[] };
+type NoteSummary = Summary;
 type Space = "notes" | "myday" | "social";
 
 export default function Home() {
@@ -32,6 +34,7 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [user, setUser] = useState("");
   const [userId, setUserId] = useState<string | null>(null);
+  const [categoryFilter,chooseCategory]=useState<Category|null>(null);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [notesLoading, setNotesLoading] = useState(false);
   const [view, setView] = useState<"canvas" | "notes">("canvas");
@@ -223,23 +226,21 @@ export default function Home() {
   const loadNotesList = async () => {
     if (!userId) return;
     setNotesLoading(true);
-    // Try with tags; fall back if the column doesn't exist yet
-    let { data, error } = await supabase
-      .from("notes")
-      .select("id, title, updated_at, tags")
-      .eq("user_id", userId)
-      .order("updated_at", { ascending: false });
-    if (error) {
-      const fallback = await supabase
-        .from("notes")
-        .select("id, title, updated_at")
-        .eq("user_id", userId)
-        .order("updated_at", { ascending: false });
-      data = (fallback.data || []).map((n) => ({ ...n, tags: [] as string[] }));
-      error = fallback.error;
+    const rows:Summary[]=[];
+    let fields="id,title,updated_at,tags,first:canvas_data->0->>type,caption:canvas_data->0->>caption,check:canvas_data->0->cells->0->0->>checkbox,second:canvas_data->1->>type,third:canvas_data->2->>type";
+    for(let start=0;;start+=500){
+      const page=()=>supabase.from("notes").select(fields).eq("user_id",userId).order("updated_at",{ascending:false}).order("id").range(start,start+499);
+      let result=await page();
+      if(result.error && !start){
+        fields="id,title,updated_at,tags";
+        result=await page();
+        if(result.error){fields="id,title,updated_at";result=await page()}
+      }
+      if(result.error||!result.data){alert("Cannot load My Notes. "+result.error?.message);setNotesLoading(false);return}
+      rows.push(...(result.data as unknown as Summary[]));
+      if(result.data.length<500)break;
     }
-    if (!error && data) setNotes(data);
-    else if(error) alert("Cannot load My Notes. " + error.message);
+    setNotes(rows);
     setNotesLoading(false);
   };
 
@@ -527,7 +528,7 @@ export default function Home() {
     setUsername("");
     setPassword("");
     setConfirmPassword("");
-    setNotes([]);
+    setNotes([]);chooseCategory(null);
     setCurrentNoteId(null);
     setView("canvas");
     setSpace("notes");
@@ -597,6 +598,13 @@ export default function Home() {
     );
   }
 
+  const openLibraryNote=(note:Summary)=>{
+    setSpace("notes");setMenuOpen(false);setCurrentNoteId(note.id);
+    setSaveTitle(note.title||"Untitled");setView("canvas");setTargetFolder("");
+  };
+  const libraryTree=<NoteTree key="notes" notes={notes} active={space==="notes"} current={currentNoteId}
+    browse={kind=>go(()=>{chooseCategory(kind);setSpace("notes");setMenuOpen(false);setView("notes");void loadNotesList()})}
+    open={note=>go(()=>openLibraryNote(note))}/>;
   const spaces = [
     { id: "notes" as Space, label: "My Notes", icon: FolderOpen },
     { id: "myday" as Space, label: "My Day", icon: Sun },
@@ -606,21 +614,22 @@ export default function Home() {
   return (
     <div className="flex h-[100dvh] bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex w-64 flex-col border-r bg-white dark:bg-zinc-900 shrink-0">
+      <aside className="hidden md:flex w-64 flex-col border-r border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shrink-0">
         <div className="flex items-center gap-2 px-5 py-4 border-b">
           <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white">
             <StickyNote size={18} />
           </div>
           <span className="font-bold text-lg text-indigo-600">NoteStuff</span>
         </div>
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1">
           {spaces.map((s) => {
+            if(s.id==="notes")return libraryTree;
             const Icon = s.icon;
             const active = space === s.id;
             return (
               <button
                 key={s.id}
-                onClick={() => go(() => { setSpace(s.id); if (s.id === "notes") { setView("notes"); loadNotesList(); } })}
+                onClick={() => go(() => { setSpace(s.id);  })}
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition ${active ? "bg-indigo-600 text-white" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}
               >
                 <Icon size={18} />
@@ -695,11 +704,12 @@ export default function Home() {
                 <span className="font-semibold">Menu</span>
                 <button onClick={() => setMenuOpen(false)} className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800"><X size={18} /></button>
               </div>
-              <div className="flex-1 p-3 space-y-1">
+              <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1">
                 {spaces.map((s) => {
-                  const Icon = s.icon;
+                  if(s.id==="notes")return libraryTree;
+            const Icon = s.icon;
                   return (
-                    <button key={s.id} onClick={() => go(() => { setSpace(s.id); setMenuOpen(false); if (s.id === "notes") { setView("notes"); loadNotesList(); } })} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
+                    <button key={s.id} onClick={() => go(() => { setSpace(s.id); setMenuOpen(false);  })} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
                       <Icon size={18} /> {s.label}
                     </button>
                   );
@@ -718,9 +728,9 @@ export default function Home() {
         <main className="flex-1 min-h-0 overflow-hidden relative">
           {creatingFolder!==null && <TemplatePicker close={()=>pickTemplate(null)} create={handleNewNote}/>}
           {space === "notes" && view === "notes" && (
-            <Notebook notes={notes} loading={notesLoading} tag={addTagToNote}
+            <Notebook key={categoryFilter||"home"} kind={categoryFilter} clear={()=>chooseCategory(null)} notes={notes} loading={notesLoading} tag={addTagToNote}
               create={async folder=>pickTemplate(folder)}
-              open={n=>{setCurrentNoteId(n.id);setSaveTitle(n.title || "Untitled");setView("canvas");setTargetFolder("");}}/>
+              open={openLibraryNote}/>
           )}
 
           {resolved && space === "notes" && view === "canvas" && (
@@ -898,7 +908,7 @@ export default function Home() {
             return (
               <button
                 key={s.id}
-                onClick={() => go(() => { setSpace(s.id); if (s.id === "notes") { setView("notes"); loadNotesList(); } })}
+                onClick={() => go(() => { setSpace(s.id); if (s.id === "notes") { chooseCategory(null);setView("notes"); loadNotesList(); } })}
                 className={`flex flex-col items-center gap-0.5 px-4 py-1 text-xs ${active ? "text-indigo-600" : "text-zinc-500"}`}
               >
                 <Icon size={22} />
