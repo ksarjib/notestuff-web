@@ -313,7 +313,7 @@ export default function Home() {
       const source = saved.data.id;
       setVersions(historyOf(archived));
       const shared = override?.shared;
-      if (shared || override?.shared === false) {
+      if (typeof shared === "boolean") {
         const match = () => supabase.from("social_posts").select("id").eq("user_id",userId)
           .eq("type","myday").eq("source_id",source);
         const previous = await match();
