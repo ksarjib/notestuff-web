@@ -1,3 +1,4 @@
+import {useBack} from "../lib/useBack";
 import { useEffect, useState } from "react";
 import { Folder, Ellipsis, Search, Tag, Clock, ArrowUpDown, ChevronRight, FolderPlus, Plus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -10,18 +11,22 @@ const parent = (path: string) => path.split("/").slice(0,-1).join("/");
 const leaf = (path: string) => path.split("/").pop();
 const inside = (item: string, path: string) => item === path || item.startsWith(path + "/");
 
-export default function Notebook({notes, open, create, tag, loading,kind=null,clear,choose}: {
+export default function Notebook({notes, open, create, tag, loading,kind=null,clear,choose,remove,library}: {
+  remove?:(n:Note)=>void;library?:{path:string;query:string;az:boolean;scroll:number};
   choose?:(kind:Category)=>void;kind?:Category|null;clear?:()=>void;
   notes: Note[]; open: (n: Note) => void; create: (folder: string) => void;
   tag: (id: string, name: string) => void; loading: boolean;
 }) {
   const [menu,options]=useState<string|null>(null);
   const [tree, setTree] = useState<Tree>(empty);
-  const [path, go] = useState("");
-  const [query, search] = useState("");
+  const [path, go] = useState(library?.path||"");
+  const [query, search] = useState(library?.query||"");
   const [busy, setBusy] = useState(true);
   const [error, fail] = useState("");
-  const [az, sort] = useState(false);
+  const [az, sort] = useState(library?.az||false);
+  useEffect(()=>{if(library)Object.assign(library,{path,query,az})},[path,query,az,library]);
+  useBack(!!menu,()=>options(null),5);
+  useBack(!!query||!!path,()=>query?search(""):go(parent(path)));
   useEffect(() => {
     let current = true;
     supabase.auth.getUser().then(({data,error}) => {
@@ -75,7 +80,7 @@ export default function Notebook({notes, open, create, tag, loading,kind=null,cl
   const children = kind?[]:paths.filter(p => q ? p.toLowerCase().includes(q) : parent(p) === path);
   const action = "rounded-xl ring-1 ring-slate-200 dark:ring-zinc-700 shadow-sm px-3 py-2.5 text-sm font-medium inline-flex gap-2 items-center disabled:opacity-50";
   const here = Object.keys(tree.folders).find(k => tree.folders[k] === path);
-  return <section className="h-full overflow-auto p-4 sm:p-6 space-y-5 bg-gradient-to-br from-indigo-50/70 via-slate-50 to-sky-50/60 dark:from-zinc-950 dark:via-zinc-950 dark:to-indigo-950/40">
+  return <section onScroll={e=>{if(library)library.scroll=e.currentTarget.scrollTop}} ref={el=>{if(el&&library&&!busy&&!loading&&library.scroll)el.scrollTop=library.scroll}} className="h-full overflow-auto p-4 sm:p-6 space-y-5 bg-gradient-to-br from-indigo-50/70 via-slate-50 to-sky-50/60 dark:from-zinc-950 dark:via-zinc-950 dark:to-indigo-950/40">
     <div className="flex gap-2 flex-wrap">
       <label className="flex items-center gap-2 px-3 bg-white dark:bg-zinc-900 rounded-xl ring-1 ring-slate-200 dark:ring-zinc-700 focus-within:ring-indigo-400 basis-full sm:basis-auto flex-1"><Search size={17} className="text-slate-400"/><input type="search" className="min-w-0 flex-1 py-3 text-sm bg-transparent outline-none" placeholder="Search notes, tags and folders" value={query} onChange={e=>search(e.target.value)}/></label>
       <button className={action} onClick={()=>sort(!az)}><ArrowUpDown size={15}/>{az ? "A–Z" : "Recent"}</button>
@@ -122,13 +127,13 @@ export default function Notebook({notes, open, create, tag, loading,kind=null,cl
             <Clock size={13} className="shrink-0"/><time className="shrink-0" title={new Date(n.updated_at).toLocaleString()}>{new Date(n.updated_at).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</time>
             <Folder size={13} className="ml-auto shrink-0"/><span className="truncate">{location(n)||"My Notes"}</span>
           </div>
-          {menu===n.id&&<label className="relative z-10 p-3 text-xs border-t border-slate-100 dark:border-zinc-800">Move to
+          {menu===n.id&&<><label className="relative z-10 p-3 text-xs border-t border-slate-100 dark:border-zinc-800">Move to
           <select disabled={busy} value={tree.locations[n.id] || ""} className="block w-full mt-1 rounded-lg p-2 bg-slate-100 dark:bg-zinc-800" onChange={e=>{
             const locations={...tree.locations};
             if(e.target.value) locations[n.id]=e.target.value; else delete locations[n.id];
             options(null);void persist({...tree,locations});
           }}><option value="">My Notes</option>{Object.entries(tree.folders).map(([id,p])=><option key={id} value={id}>{p}</option>)}</select>
-        </label>}
+        </label><button className="relative z-10 py-3 text-sm font-medium text-red-600" onClick={()=>{options(null);remove?.(n)}}>Delete note</button></>}
       </article>})}
     </div>
     {loading || busy && !error ? <p>Loading…</p> : !home && !shown.length && !children.length && <p>{q ? "No matches." : "No notes here yet."}</p>}
