@@ -1,5 +1,7 @@
 "use client";
 import {useId,useState,useRef,useEffect,type ReactNode} from "react";
+import MoodSticker from "./MoodSticker";
+import {useBack} from "../lib/useBack";
 import {tracks,moods,pack,unpack,photo,type Extras} from "../lib/day";
 import {Ellipsis,Save,Camera,Images,FolderOpen,Frown,Meh,Smile,Angry,Palette,Music,Sticker,SlidersHorizontal} from "lucide-react";
 
@@ -86,7 +88,6 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
  const rgb=tint?.slice(1).match(/../g)?.map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
  const color=rgb?(rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722>.22?"#10131b":"#ffffff"):ink;
  const background=tint?"linear-gradient("+tint+"df,"+tint+"e8),"+base:base;
- const face=({happy:"😊",sad:"😢",angry:"😠",neutral:"😐",romantic:"💕",peaceful:"🌿",focused:"🎯",creative:"✨",energetic:"⚡",reflective:"🌙"} as Record<string,string>)[mood||""]||mark;
  const [full,view]=useState<string>();
  const board=useRef<HTMLDivElement>(null);
  const clip="stamp"+useId().replace(/[^a-z0-9_-]/gi,"");
@@ -103,7 +104,20 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
    observer.observe(box);observer.observe(card);measure();
    return ()=>observer.disconnect();
  },[]);
- const drag=useRef<number|null>(null);
+ useBack(!!full,()=>view(undefined),20);
+ const drag=useRef<{id:number;pointer:number;dx:number;dy:number;x:number;y:number}|null>(null);
+ useEffect(()=>{
+  const el=board.current;if(!el||!change)return;
+  const lock=(e:TouchEvent)=>{if(drag.current&&e.cancelable)e.preventDefault()};
+  el.addEventListener("touchmove",lock,{passive:false});
+  return ()=>el.removeEventListener("touchmove",lock);
+ },[!!change]);
+ function finishDrag(pointer:number){
+  const state=drag.current;
+  if(!state||state.pointer!==pointer)return;
+  drag.current=null;
+  change?.({...d,stickers:d.stickers.map((v,i)=>i===state.id?{...v,x:state.x,y:state.y}:v)},true);
+ }
  const frame=template==="metal"?"ridge":template==="vintage"?"double":template==="film"?"dashed":"solid";
  return <div className="my-3">
   {template==="stamp" && (<svg width="0" height="0" className="absolute">
@@ -145,7 +159,7 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
    ...(template==="stamp"?{clipPath:"url(#"+clip+")",padding:28,boxShadow:"inset 0 0 0 19px #bfdbfe"}:{}),
    color,background,fontFamily,borderStyle:frame,borderWidth:frame==="solid"?1:5,borderColor:color+"55",borderRadius:template==="film"?3:18}} className="relative p-4 overflow-hidden shadow-sm">
    <div className="flex items-center justify-between gap-3 mb-3 text-xs uppercase tracking-widest">
-    <span>{mark} {date||name}</span><span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 capitalize tracking-normal text-sm font-medium" style={{backgroundColor:color+"16"}}><span className="text-lg">{face}</span>{mood}</span>
+    <span>{mark} {date||name}</span><span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 capitalize tracking-normal text-sm font-medium" style={{backgroundColor:color+"16"}}><MoodSticker mood={mood||"neutral"} size={32}/>{mood}</span>
    </div>
    {d.photos.length>0 && <div className="grid grid-cols-2 gap-1.5 mb-3">
     {d.photos.map((src,i)=><button type="button" key={i} onClick={()=>view(src)} className={i===0&&d.photos.length%2?"col-span-2":""}>
@@ -162,14 +176,25 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
     <span>{[d.weather||weather,d.place].filter(Boolean).join(" · ")}</span>
     {d.song!==null && <Player id={d.song}/>}
    </div>
-   {d.stickers.map((s,i)=><span key={i} className="absolute select-none text-3xl" style={{left:s.x+"%",top:s.y+"%",transform:"translate(-50%,-50%)",touchAction:"none",pointerEvents:change?"auto":"none",cursor:"grab"}}
-    onPointerDown={e=>{drag.current=i;e.currentTarget.setPointerCapture(e.pointerId)}}
+   {d.stickers.map((s,i)=><span key={i} className="absolute select-none text-3xl grid place-items-center" style={{width:60,height:60,WebkitTouchCallout:"none",WebkitUserSelect:"none",left:s.x+"%",top:s.y+"%",transform:"translate(-50%,-50%)",touchAction:"none",pointerEvents:change?"auto":"none",cursor:"grab"}}
+    onContextMenu={e=>e.preventDefault()}
+    onPointerDown={e=>{
+     if(!change||drag.current)return;
+     e.preventDefault();e.stopPropagation();
+     const r=e.currentTarget.getBoundingClientRect();
+     drag.current={id:i,pointer:e.pointerId,dx:e.clientX-r.left-r.width/2,dy:e.clientY-r.top-r.height/2,x:s.x,y:s.y};
+     e.currentTarget.setPointerCapture(e.pointerId);
+    }}
     onPointerMove={e=>{
-     if(drag.current!==i||!board.current)return;
+     const state=drag.current;
+     if(!state||state.pointer!==e.pointerId||!board.current)return;
+     e.preventDefault();e.stopPropagation();
      const r=board.current.getBoundingClientRect();
-     const pos=(v:number)=>Math.min(94,Math.max(6,v*100));
-     change?.({...d,stickers:d.stickers.map((a,j)=>j===i?{...a,x:pos((e.clientX-r.left)/r.width),y:pos((e.clientY-r.top)/r.height)}:a)},false);
-    }} onLostPointerCapture={()=>{if(drag.current===i){drag.current=null;onSave?.()}}}>{s.icon}</span>)}
+     const clamp=(v:number)=>Math.min(94,Math.max(6,v*100));
+     state.x=clamp((e.clientX-state.dx-r.left)/r.width);
+     state.y=clamp((e.clientY-state.dy-r.top)/r.height);
+     e.currentTarget.style.left=state.x+"%";e.currentTarget.style.top=state.y+"%";
+    }} onPointerUp={e=>finishDrag(e.pointerId)} onPointerCancel={e=>finishDrag(e.pointerId)} onLostPointerCapture={e=>finishDrag(e.pointerId)}>{s.icon}</span>)}
   </div>
   </div>
   {full && <div role="dialog" aria-label="Photo viewer" className="fixed inset-0 z-[90] bg-black/95 flex items-center justify-center" onClick={e=>{e.stopPropagation();view(undefined)}}>
@@ -211,6 +236,7 @@ export function Studio({value,update,date,shared,saveDay}:{saveDay:()=>void;valu
  const group=category||moods.find(m=>m.toLowerCase()===mood)||(mood==="angry"?"Energetic":"Peaceful");
  const [panel,open]=useState("");
  const [more,showMore]=useState(false);
+ useBack(more||!!panel,()=>more?showMore(false):open(""),3);
  const extras=["Peaceful","Creative","Focused","Romantic","Energetic","Reflective"];
  const other=extras.find(label=>label.toLowerCase()===mood);
  const tones=["#3663b6","#64748b","#b45309","#c43746"];
@@ -226,14 +252,14 @@ export function Studio({value,update,date,shared,saveDay}:{saveDay:()=>void;valu
     const id=label.toLowerCase(),active=mood===id;
     return <button type="button" key={id} aria-pressed={active} onClick={()=>{showMore(false);update({mood:id})}}
      className="flex flex-col items-center gap-1.5 rounded-2xl py-2 text-xs transition active:scale-95" style={{background:active?tones[i]+"20":undefined,fontWeight:active?700:400}}>
-     <span className="rounded-full p-2" style={{background:active?tones[i]:"#fafafa",color:active?"white":tones[i]}}><Icon size={24} strokeWidth={1.8}/></span>{label}
+     <MoodSticker mood={id} size={44}/>{label}
     </button>
    })}
    <button type="button" aria-label="More moods" aria-expanded={more} onClick={()=>showMore(!more)} className={"flex flex-col items-center gap-1.5 rounded-2xl py-2 text-xs "+(other||more?"bg-indigo-500/15 font-semibold":"")}>
     <span className="rounded-full p-2 bg-indigo-500/10"><Ellipsis size={24}/></span><span className="max-w-full truncate">{other||"More"}</span>
    </button>
   </div>
-  {more&&<div className="grid grid-cols-3 gap-1 rounded-xl border p-2">{extras.map(label=><button key={label} aria-pressed={label===other} className={"rounded-lg text-xs py-2 "+(other===label?selected:"hover:bg-indigo-500/10")} onClick={()=>{update({mood:label.toLowerCase()});showMore(false)}}>{label}</button>)}</div>}
+  {more&&<div className="grid grid-cols-3 gap-1 rounded-xl border p-2">{extras.map(label=><button key={label} aria-pressed={label===other} className={"rounded-lg text-xs py-2 "+(other===label?selected:"hover:bg-indigo-500/10")} onClick={()=>{update({mood:label.toLowerCase()});showMore(false)}}><span className="flex flex-col items-center gap-1"><MoodSticker mood={label}/>{label}</span></button>)}</div>}
   <Postcard {...value} date={date} change={change} onEdit={note=>update({note},false)} onSave={()=>update({})}/>
   <div role="group" aria-label="Customize postcard" className="grid grid-cols-5 gap-0.5">
    {tools.map(([name,Icon])=><button type="button" key={name} aria-expanded={panel===name}
