@@ -31,7 +31,7 @@ export default function NoteTree({notes,active,current,browse,open}:{notes:Summa
       <span className="truncate">{k}</span><span className="ml-auto text-xs opacity-60">{rows.length}</span><ChevronRight size={13} className={shown?"rotate-90":""}/>
      </button>
      {shown&&<div className="ml-6 border-l border-slate-200 dark:border-zinc-700 pl-2 pb-2">
-      <button onClick={()=>browse(k)} className="text-xs font-medium text-indigo-600 dark:text-indigo-300 py-2">View all {rows.length}</button>
+      {!rows.length&&<p className="text-xs opacity-60 py-2">No notes yet</p>}
       {rows.map(n=><button key={n.id} onClick={()=>open(n)} title={n.title} className={"block w-full text-left truncate p-1.5 rounded-md text-xs hover:bg-indigo-50 dark:hover:bg-zinc-800 "+(current===n.id?"font-bold text-indigo-500":"")}>{n.title||"Untitled"}</button>)}
      </div>}
     </div>
