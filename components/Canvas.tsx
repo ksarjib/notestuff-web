@@ -39,6 +39,80 @@ type CanvasObject =
     }
   | { id: string; type: "sticky"; x: number; y: number; width: number; height: number; title: string; body: string; fill: string };
 
+type TaskTable=Extract<CanvasObject,{type:"table"}>;
+function taskRows(table:TaskTable){
+  return table.cells.slice(1).filter(row=>row.some(cell=>cell.text.length>0 || 'task' in cell));
+}
+function withTasks(table:TaskTable,rows:TableCell[][]):TaskTable{
+  const cells=[table.cells[0],...rows.map(([check,item])=>[check,{...item,task:true}])];
+  return {...table,cells,rows:cells.length,rowHeights:cells.map(()=>38)};
+}
+function Checklist({table,editable,change}:{table:TaskTable;editable:boolean;change:(rows:TableCell[][])=>void}){
+  const rows=taskRows(table);
+  const done=rows.filter(r=>r[0].text==="✓").length;
+  const entry=useRef<HTMLInputElement>(null);
+  const [draft,setDraft]=useState("");
+  function add(){
+    const text=draft.trim();
+    if(text){change([...rows,[{text:""},{text}]]);setDraft("")}
+    entry.current?.focus();
+  }
+  return <section className="max-w-xl mx-auto px-3 pt-12 pb-12 text-zinc-900 dark:text-zinc-100">
+    <div className="flex items-center justify-between gap-3">
+      <h2 className="text-xl font-semibold tracking-tight">Checklist</h2>
+      <span className="text-sm tabular-nums text-zinc-500 dark:text-zinc-400">{done} of {rows.length} done</span>
+    </div>
+    <div className="h-1 rounded-full bg-zinc-200 dark:bg-zinc-800 mt-3 mb-5"><div className="h-full rounded-full transition-all bg-indigo-500" style={{width:(rows.length?100*done/rows.length:0)+"%"}}/></div>
+    {editable&&<form onSubmit={e=>{e.preventDefault();add()}} className="flex items-center gap-2 pl-4 pr-1 py-1 mb-3 rounded-2xl bg-indigo-50 dark:bg-indigo-400/10 focus-within:ring-2 ring-indigo-400">
+      <input ref={entry} value={draft} onChange={e=>setDraft(e.target.value)} enterKeyHint="done" placeholder="Add an item…" aria-label="New checklist item" className="min-w-0 flex-1 text-base py-2 outline-none bg-transparent"/>
+      <button type="submit" onMouseDown={e=>e.preventDefault()} aria-label="Add item" className="w-11 h-11 rounded-xl bg-indigo-600 text-white text-2xl">+</button>
+    </form>}
+    <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+    {rows.map((row,i)=>{
+      const checked=row[0].text==="✓";
+      const replace=(col:number,text:string)=>change(rows.map((r,j)=>j!==i?r:r.map((c,k)=>k===col?{...c,text}:c)));
+      return <li key={i} className="flex items-center gap-1 py-1">
+        <button disabled={!editable} role="checkbox" aria-checked={checked} aria-label={"Complete "+row[1].text} className="grid place-items-center shrink-0 w-11 h-12" onClick={()=>replace(0,checked?"":"✓")}>
+          <span className={"grid place-items-center size-7 border-2 rounded-full transition-colors "+(checked?"bg-indigo-600 text-white border-indigo-600":"border-zinc-300 dark:border-zinc-600")}>{checked?"✓":""}</span>
+        </button>
+        <textarea rows={1} readOnly={!editable} aria-label={"Task "+(i+1)} value={row[1].text}
+          ref={el=>{if(el){el.style.height="auto";el.style.height=el.scrollHeight+"px"}}}
+          onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();entry.current?.focus()}}}
+          onChange={e=>replace(1,e.target.value)}
+          className={"min-w-0 flex-1 text-base leading-6 py-2 resize-none bg-transparent outline-indigo-400 rounded-lg "+(checked?"line-through text-zinc-500 dark:text-zinc-400":"")}/>
+        {editable&&<button aria-label={"Remove "+row[1].text} onClick={()=>change(rows.filter((_,j)=>i!==j))} className="grid place-items-center size-11 text-zinc-400 hover:text-red-500"><Trash2 size={17}/></button>}
+      </li>
+    })}
+    </ul>
+  </section>
+}
+function taskImage(table:TaskTable){
+  const canvas=document.createElement("canvas");
+  canvas.width=960;
+  const ctx=canvas.getContext("2d")!;
+  ctx.font="32px sans-serif";
+  const items=taskRows(table).map(row=>{
+    const lines=[""];
+    for(const char of row[1].text){
+      if(char==="\n"||ctx.measureText(lines.at(-1)+char).width>800)lines.push("");
+      if(char!=="\n")lines[lines.length-1]+=char;
+    }
+    return {done:row[0].text==="✓",lines};
+  });
+  canvas.height=160+items.reduce((sum,item)=>sum+item.lines.length*46+32,0);
+  ctx.fillStyle="white";ctx.fillRect(0,0,960,canvas.height);
+  ctx.fillStyle="#18181b";ctx.font="bold 42px sans-serif";ctx.fillText("Checklist",48,76);
+  ctx.font="32px sans-serif";
+  let y=154;
+  for(const {done,lines} of items){
+    ctx.beginPath();ctx.arc(68,y-10,21,0,2*Math.PI);ctx.lineWidth=3;ctx.strokeStyle="#4f46e5";ctx.stroke();
+    if(done){ctx.fillStyle="#4f46e5";ctx.fillText("✓",55,y)}
+    ctx.fillStyle=done?"#71717a":"#18181b";
+    for(const line of lines){ctx.fillText(line,116,y);y+=46}
+    y+=32;
+  }
+  return canvas.toDataURL();
+}
 function LoadingFrame({frame,failed=false}:{frame:ImageFrame;failed?:boolean}) {
   const {x,y,width,height}=frame;
   return <Group x={x} y={y} listening={false}>
@@ -55,7 +129,7 @@ function CanvasImage({ obj, common }: { obj: Extract<CanvasObject, { type: "imag
   return <KonvaImage {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} image={image} />;
 }
 
-export default function Canvas({ seed, userId, currentNoteId, title, displayName, onSaved, leave }: { seed?:Seed; userId?: string | null; currentNoteId?: string | null; title?: string; displayName?: string; onSaved?: () => void; leave?: { current: (() => Promise<boolean>) | null } }) {
+export default function Canvas({ seed, savedKind, userId, currentNoteId, title, displayName, onSaved, leave }: { seed?:Seed; savedKind?:string; userId?: string | null; currentNoteId?: string | null; title?: string; displayName?: string; onSaved?: () => void; leave?: { current: (() => Promise<boolean>) | null } }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
@@ -69,6 +143,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
   useBack(moreActions,()=>setMoreActions(false),6);
   const [showShapes, setShowShapes] = useState(false);
 
+  const [templateTag]=useState(()=>seed?autoTag(seed):undefined);
   const [tool, setTool] = useState<Tool>("select");
   const [objects, setObjects] = useState<CanvasObject[]>(()=>seed??[]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -96,7 +171,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [collaborators, setCollaborators] = useState<string[]>([]);
-  const [chatOpen, setChatOpen] = useState(true);
+  const [chatOpen, setChatOpen] = useState(false);
   const [access, setAccess] = useState<"owner" | "read" | "write">("owner");
   const [shareAccess, setShareAccess] = useState<"read" | "write">("write");
   const [authorized, setAuthorized] = useState(false);
@@ -693,7 +768,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
       try { await sync.current.save(payload.title); }
       catch (err) { alert(String(err)); return; }
     } else {
-      let res = await supabase.from("notes").insert({...payload,tags:[autoTag(clean)]}).select("id").single();
+      let res = await supabase.from("notes").insert({...payload,tags:[templateTag||savedKind||autoTag(clean)]}).select("id").single();
       if(res.error?.code==="PGRST204" && res.error.message.includes("tags")){
         res=await supabase.from("notes").insert(payload).select("id").single();
       }
@@ -920,8 +995,18 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
     return () => { leave.current = null; };
   });
 
+  const first=objects[0];
+  const tasks=objects.length===1&&first?.type==="table"&&first.cols===2&&first.cells[0]?.[0]?.checkbox?first:null;
+  const kind=(templateTag||savedKind||autoTag(objects)).replace("notestuff:type:","");
+  const free=!tasks&&(!kind||kind==="Freeform");
+  const allowed=free?null:tasks?[]:kind==="Meeting notes"?["select","text","heading","bullet","sticky"]:["select","table"];
+  const context=tool==="select"?objects.find(o=>o.id===selectedId)?.type||"":tool;
+  const ink=["brush","pencil","freehand","line","arrow","doubleArrow","curve"].includes(context);
+  const stroke=ink||["text","heading","bullet"].includes(context);
+  const fill=["rect","circle","oval","triangle"].includes(context)||(tool==="select"&&context==="sticky");
   const takeSnapshot = () => {
     const stage = stageRef.current;
+    if(tasks){const link=document.createElement("a");link.download="checklist.png";link.href=taskImage(tasks);link.click();return}
     if (!stage) return;
     const tr = transformerRef.current;
     const nodes = tr?.nodes() ?? [];
@@ -938,6 +1023,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
 
   const shareCanvasToSocial = () => {
     const stage = stageRef.current;
+    if(tasks){window.dispatchEvent(new CustomEvent("share-canvas-to-social",{detail:{image:taskImage(tasks),title:"Checklist"}}));return}
     if (!stage) return;
     const tr = transformerRef.current;
     const nodes = tr?.nodes() ?? [];
@@ -1115,7 +1201,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
   const selectedTable = objects.find((o) => o.id === selectedId && o.type === "table") as Extract<CanvasObject, { type: "table" }> | undefined;
 
   return (
-    <div className="flex flex-col h-full min-h-0 overflow-y-auto overscroll-contain">
+    <div className="flex flex-col h-full min-h-0 overflow-clip min-w-0 overscroll-contain">
       {decision && <div className="fixed inset-0 z-[100] bg-black/45 grid place-items-center p-4" onKeyDown={e=>{if(e.key==="Escape") decision("stay");}}>
         <section role="dialog" aria-modal="true" aria-label="Save new note" className="bg-white dark:bg-zinc-900 rounded-2xl p-5 w-full max-w-sm shadow-xl">
           <h2 className="font-semibold text-lg">Save this note?</h2>
@@ -1130,7 +1216,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
 
       <div className="relative z-10 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 p-1.5 border-b border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm shrink-0 lg:flex lg:flex-wrap">
-        <div role="toolbar" aria-label="Drawing tools" className="min-w-0 flex gap-1 overflow-x-auto overscroll-x-contain touch-pan-x [&>*]:shrink-0 [&_button]:min-w-10 [&_button]:min-h-10 lg:flex-wrap">
+        <div role="toolbar" aria-label={tasks?"Checklist actions":free?"Drawing tools":"Note tools"} className="min-w-0 flex gap-1 overflow-x-auto overscroll-x-contain touch-pan-x [&>*]:shrink-0 [&_button]:min-w-10 [&_button]:min-h-10 lg:flex-wrap">
           {[
             { id: "text" as Tool, icon: Type, label: "Text" },
             { id: "heading" as Tool, icon: Heading, label: "Heading" },
@@ -1139,7 +1225,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
             { id: "select" as Tool, icon: MousePointer2, label: "Select" },
             { id: "table" as Tool, icon: Table, label: "Table" },
             { id: "sticky" as Tool, icon: StickyNote, label: "Sticky Note" },
-          ].map(({ id, icon: Icon, label }) => (
+          ].filter(({id})=>!allowed||allowed.includes(id)).map(({ id, icon: Icon, label }) => (
             <button
               key={id}
               disabled={!canEdit && id!=="select"}
@@ -1160,7 +1246,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
           <button title="Undo" disabled={!canEdit || historyIndex<=0} onClick={undo} className="p-2 disabled:opacity-40">↶</button>
           <button title="Redo" disabled={!canEdit || historyIndex>=history.length-1} onClick={redo} className="p-2 disabled:opacity-40">↷</button>
           {["text","heading","bullet"].includes(tool) && <span className="self-center text-xs">Tap canvas to type</span>}
-          <div className="relative" >
+          {free&&<>          <div className="relative" >
             <button
               title="Shapes"
               onClick={() => {setTool("select"); setShowShapes(s => !s);}}
@@ -1179,7 +1265,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
           </button>
           <button title="Pencil" onClick={() => { setTool("pencil"); setSelectedId(null); transformerRef.current?.nodes([]); }} className={`p-2 rounded-lg transition ${tool === "pencil" ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}>
             <Pencil size={18} />
-          </button>
+          </button></>}
         </div>
 
         {canEdit && selectedTable && (
@@ -1198,8 +1284,8 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
           </div>
         )}
 
-        <div className="col-span-2 row-start-2 flex items-center justify-between px-2 py-1 gap-2 lg:gap-3">
-          <label className="flex items-center gap-1 text-xs">
+        {canEdit&&!tasks&&(stroke||fill||ink)&&<div className="col-span-2 row-start-2 flex items-center overflow-x-auto [&>*]:shrink-0 px-2 py-1 gap-2 lg:gap-3">
+          {stroke&&          <label className="flex items-center gap-1 text-xs">
             Color
             <input
               type="color"
@@ -1221,8 +1307,8 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
               }}
               className="w-7 h-7 rounded cursor-pointer border"
             />
-          </label>
-          <label className="flex items-center gap-1 text-xs">
+          </label>}
+          {fill&&          <label className="flex items-center gap-1 text-xs">
             Fill
             <input
               type="color"
@@ -1238,13 +1324,13 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
               }}
               className="w-7 h-7 rounded cursor-pointer border"
             />
-          </label>
-          <label className="flex items-center gap-1 text-xs">
+          </label>}
+          {ink&&          <label className="flex items-center gap-1 text-xs">
             Size
             <input type="range" min={1} max={24} value={strokeWidth} onChange={(e) => setStrokeWidth(Number(e.target.value))} className="w-14 sm:w-20" />
             <span className="w-5">{strokeWidth}</span>
-          </label>
-        </div>
+          </label>}
+        </div>}
 
         <div className="row-start-1 col-start-2 flex items-center gap-1 pl-1 border-l border-zinc-200 dark:border-zinc-700 lg:ml-auto">
           <button title="Save" onClick={openSaveModal} aria-label="Save note" className="p-2.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300">
@@ -1252,7 +1338,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
           </button>
           <button className="p-2 lg:hidden text-lg" aria-label="More note actions" aria-expanded={moreActions} onClick={()=>setMoreActions(!moreActions)}>•••</button>
         </div>
-        <div className={(moreActions?"flex":"hidden")+" col-span-2 order-last gap-2 justify-around lg:flex"}>
+        <div className={(moreActions?"flex":"hidden")+" col-span-2 order-last overflow-x-auto [&>*]:shrink-0 gap-2 justify-around lg:flex"}>
           <button title="Invite" onClick={() => setShowInvite(true)} className="p-2 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300">
             <Users size={18} /><span className="text-xs lg:hidden">Invite</span>
           </button>
@@ -1263,7 +1349,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
           <button title="Share to Social" onClick={shareCanvasToSocial} className="p-2 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300">
             <Users size={18} /><span className="text-xs lg:hidden">Share to Social</span>
           </button>
-          <button title="Clear" onClick={()=>{if(confirm("Clear the note canvas?"))clearCanvas()}} className="p-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300">
+          <button disabled={!canEdit} title="Clear" onClick={()=>{if(tasks){if(confirm("Remove all checklist items?"))updateTable(tasks.id,t=>withTasks(t,[]))}else if(confirm("Clear the note canvas?"))clearCanvas()}} className="p-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300">
             <Trash2 size={18} /><span className="text-xs lg:hidden">Clear</span>
           </button>
         </div>
@@ -1273,7 +1359,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
       {showShapes&&<div ref={shapesMenuRef} className="flex flex-wrap gap-2 p-2 border-b text-sm">
         {shapeTools.map(s=><button key={s.id} className="px-3 py-2 rounded-lg bg-indigo-50 text-indigo-800" onClick={()=>selectShape(s.id)}>{s.label}</button>)}
       </div>}
-      {(showTableDropdown||tool==="sticky")&&<div className="p-3 border-b bg-white dark:bg-zinc-900 shrink-0">
+      {(showTableDropdown||tool==="sticky")&&<div className="max-h-[42%] overflow-y-auto [&_input]:text-base [&_textarea]:text-base p-3 border-b bg-white dark:bg-zinc-900 shrink-0">
         <div className="max-w-sm mx-auto">
         {showTableDropdown?<><div className="text-xs font-medium mb-2">Table size</div>
               <div className="flex gap-2 mb-2">
@@ -1301,7 +1387,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
          }}>Add {showTableDropdown?"table":"sticky note"}</button>
         </div></div>
       </div>}
-      <div ref={containerRef} className="flex-1 min-h-[100px] relative overflow-auto bg-white p-1">
+      <div ref={containerRef} className={"flex-1 min-h-0 min-w-0 relative overflow-auto overscroll-contain bg-white p-1 "+(tasks?"dark:bg-zinc-950":"")}>
         {!canEdit && (
           <div className="absolute top-2 left-2 z-10 bg-amber-100 text-amber-800 text-xs px-2 py-1 rounded-full">Read-only</div>
         )}
@@ -1319,7 +1405,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
             </div>
           )}
         </div>
-        <Stage
+        {tasks?<Checklist table={tasks} editable={canEdit} change={rows=>updateTable(tasks.id,t=>withTasks(t,rows))}/>:<Stage
           ref={stageRef}
           width={Math.max(size.width,...visible.map(o=>o.type==="table" ? o.x+o.colWidths.reduce((a,b)=>a+b,0)+8 : 0))}
           height={Math.max(size.height, ...frames.map(frame=>frame.y+frame.height+8), ...visible.map(o => "points" in o ?
@@ -1511,7 +1597,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
               resizeEnabled={canEdit && !selectedTable && tool==="select"}
               enabledAnchors={["top-left","top-right","bottom-left","bottom-right"]} anchorSize={14} boundBoxFunc={(oldBox, newBox) => (newBox.width < 8 || newBox.height < 8 ? oldBox : newBox)} />
           </Layer>
-        </Stage>
+        </Stage>}
 
         {(editingTextId || editingCell) && (
           <div className="absolute z-20 flex items-start gap-1" style={{ left: Math.max(0,Math.min(editPos.x,size.width-260)), top: editPos.y, maxWidth:"100%" }}>
@@ -1551,7 +1637,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
 
       {/* Chat panel below canvas in collaborative mode */}
       {currentNoteId && (
-        <div className="border-t bg-white dark:bg-zinc-900 shrink-0">
+        <div className="max-h-[40%] overflow-auto border-t bg-white dark:bg-zinc-900 shrink-0">
           <button onClick={() => setChatOpen((o) => !o)} className="w-full px-4 py-2 text-left text-sm font-medium flex items-center justify-between hover:bg-zinc-50 dark:hover:bg-zinc-800">
             <span>Chat {access !== "owner" ? `(${access})` : ""} {viewers.length > 1 ? `· ${viewers.length} online` : ""}</span>
             <span className="text-xs text-zinc-400">{chatOpen ? "Hide" : "Show"}</span>
@@ -1730,3 +1816,4 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
     </div>
   );
 }
+
