@@ -238,10 +238,19 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
  const button="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 font-medium bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50";
  return <section className="px-3 text-xs">
    <audio ref={audio} autoPlay playsInline/>
-   {incoming&&createPortal(<aside role="alert" className="fixed inset-x-3 top-[max(1rem,env(safe-area-inset-top))] z-[9999] mx-auto flex max-w-md flex-wrap items-center gap-3 rounded-2xl bg-zinc-900 p-4 text-sm text-white shadow-xl ring-1 ring-white/20">
-     <div className="flex flex-1 items-center gap-2 font-semibold"><Phone size={18}/>Incoming audio call</div>
-     <button className="rounded-xl bg-zinc-700 px-3 py-3" onClick={()=>dismiss(incoming)}>Dismiss</button>
-     <button className="rounded-xl bg-emerald-700 px-4 py-3 font-semibold" onClick={()=>start(true)}>Answer</button>
+   {incoming&&createPortal(<aside role="alert" className="fixed inset-x-3 top-[max(1rem,env(safe-area-inset-top))] z-[9999] mx-auto max-w-sm rounded-3xl bg-zinc-950 p-4 text-white shadow-2xl ring-2 ring-emerald-400">
+     <div className="flex items-center gap-3 mb-4">
+       <span className="relative grid size-11 shrink-0 place-items-center rounded-full bg-emerald-400/20 text-emerald-300">
+         <span className="absolute inset-1 rounded-full border border-emerald-400 motion-safe:animate-ping"/>
+         <Phone size={23}/>
+       </span>
+       <div><div className="text-lg font-bold">Incoming audio call</div>
+         <p className="text-sm text-zinc-300">A collaborator is waiting for you.</p></div>
+     </div>
+     <div className="flex gap-2">
+       <button className="rounded-xl bg-zinc-800 px-4 text-sm font-medium" onClick={()=>dismiss(incoming)}>Dismiss</button>
+       <button className="flex min-h-14 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-400 text-lg font-bold text-zinc-950 hover:bg-emerald-300" onClick={()=>start(true)}><Phone size={22}/>Join call</button>
+     </div>
    </aside>,document.body)}
    {(open||state||info||room?.mine)&&<div className="flex flex-wrap gap-2 items-center pb-2">
      {state?<><span role="status" className="font-medium text-emerald-600">{state}</span>
@@ -257,7 +266,7 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
        {state==="Live"&&<button disabled={muted} onClick={transcribe} className={button}>{captions?"Stop transcription":"Transcribe me"}</button>}
        {peerCaptions&&<span>Peer sharing captions</span>}
        {blocked&&<button className={button} onClick={play}>Enable sound</button>}
-     </>:<button className={button} disabled={room?.busy||room?.mine} onClick={()=>start(!!room)}><Phone size={15}/>{room?.busy?"Call full":room?.mine?"Call open on this account · Join with another account":room?"Join call":isDemo?"Try demo call":"Start audio call"}</button>}
+     </>:<button className={room&&!room.busy&&!room.mine?"flex w-full min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-700 text-base font-semibold text-white":button} disabled={room?.busy||room?.mine} onClick={()=>start(!!room)}><Phone size={15}/>{room?.busy?"Call full":room?.mine?"Call open on this account · Join with another account":room?"Join call":isDemo?"Try demo call":"Start audio call"}</button>}
      {info&&<span role="status">{info}</span>}
    </div>}
    {open&&<div className="pb-2 space-y-2">

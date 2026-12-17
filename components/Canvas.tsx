@@ -229,6 +229,9 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const [inviteStatus, setInviteStatus] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [collaborators, setCollaborators] = useState<string[]>([]);
+  const [chatPercent,setChatPercent]=useState(44);
+  const splitRef=useRef<HTMLDivElement>(null);
+  const resizeChat=(percent:number)=>setChatPercent(Math.max(22,Math.min(80,Math.round(percent))));
   const [chatOpen, setChatOpen] = useState(false);
   const [access, setAccess] = useState<"owner" | "read" | "write">("owner");
   const [shareAccess, setShareAccess] = useState<"read" | "write">("read");
@@ -1524,6 +1527,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
         </div></div>
       </div>}
+      <div ref={splitRef} className="flex flex-1 min-h-0 flex-col">
       <div ref={containerRef} className={"flex-1 min-h-0 min-w-0 relative overflow-auto overscroll-contain bg-white p-1 "+(tasks?"dark:bg-zinc-950":"")}>
         {!canEdit && (
           <div className="absolute top-2 left-2 z-10 bg-amber-100 text-amber-800 text-xs px-2 py-1 rounded-full">Read-only</div>
@@ -1779,16 +1783,35 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
       {/* Chat panel below canvas in collaborative mode */}
       {currentNoteId && (
-        <div className="max-h-[40%] overflow-auto border-t bg-white dark:bg-zinc-900 shrink-0">
-          <button onClick={() => setChatOpen((o) => !o)} className="w-full px-4 py-2 text-left text-sm font-medium flex items-center justify-between hover:bg-zinc-50 dark:hover:bg-zinc-800">
+        <div className="flex flex-col min-h-0 border-t bg-white dark:bg-zinc-900 shrink-0"
+          style={chatOpen?{height:chatPercent+"%"}:{maxHeight:"40%"}}>
+          {chatOpen&&<div role="separator" tabIndex={0} aria-label="Resize chat and canvas" aria-orientation="horizontal"
+            aria-valuemin={22} aria-valuemax={80} aria-valuenow={chatPercent} aria-valuetext={chatPercent+"% chat"}
+            title="Drag to resize · Double-click to reset"
+            className="flex h-6 shrink-0 touch-none cursor-row-resize select-none items-center justify-center text-zinc-400 hover:text-indigo-500 focus-visible:text-indigo-500 active:bg-indigo-500/10"
+            onPointerDown={e=>{if(e.isPrimary&&e.button===0)e.currentTarget.setPointerCapture(e.pointerId)}}
+            onPointerMove={e=>{
+              if(!e.isPrimary||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+              const bounds=splitRef.current?.getBoundingClientRect();
+              if(bounds?.height)resizeChat(100*(bounds.bottom-e.clientY+e.currentTarget.offsetHeight/2)/bounds.height);
+            }}
+            onDoubleClick={()=>resizeChat(44)}
+            onKeyDown={e=>{
+              const next:Record<string,number>={ArrowUp:chatPercent+5,ArrowDown:chatPercent-5,Home:22,End:80,Enter:44};
+              if(typeof next[e.key]==="number"){e.preventDefault();e.stopPropagation();resizeChat(next[e.key])}
+            }}>
+            <span className="h-1.5 w-14 rounded-full bg-current"/>
+          </div>}
+          <div className="flex flex-col min-h-0 grow overflow-auto overscroll-contain [&>section]:shrink-0">
+          <button onClick={() => setChatOpen((o) => !o)} className="shrink-0 w-full px-4 py-2 text-left text-sm font-medium flex items-center justify-between hover:bg-zinc-50 dark:hover:bg-zinc-800">
             <span>Chat {access !== "owner" ? `(${access})` : ""} {viewers.length > 1 ? `· ${viewers.length} online` : ""}</span>
             <span className="text-xs text-zinc-400">{chatOpen ? "Hide" : "Show"}</span>
           </button>
           {sharedId&&<Discussion key={sharedId} note={sharedId} open={chatOpen} messages={messages}/>}
           {chatOpen && (
-            <div className="px-4 pb-3">
+            <div className="flex flex-col flex-1 min-h-32 px-4 pb-3">
               {chatError && <div role="alert" className="text-sm text-red-600">{chatError}</div>}
-              <div ref={chatList} className="h-[clamp(48px,14dvh,128px)] overflow-y-auto overscroll-contain break-words border rounded-lg p-2 mb-2 text-sm space-y-1 bg-zinc-50 dark:bg-zinc-950">
+              <div ref={chatList} className="flex-1 min-h-12 overflow-y-auto overscroll-contain break-words border rounded-lg p-2 mb-2 text-sm space-y-1 bg-zinc-50 dark:bg-zinc-950">
                 {messages.length === 0 && <div className="text-zinc-400 text-center py-4">No messages yet. Say hi!</div>}
                 {messages.map((m) => (
                   <div key={m.id} className="flex gap-2">
@@ -1822,8 +1845,10 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
               </div>
             </div>
           )}
+          </div>
         </div>
       )}
+      </div>
 
       {contextMenu && selectedId && (
         <div
