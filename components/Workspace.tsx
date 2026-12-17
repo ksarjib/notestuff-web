@@ -1054,12 +1054,9 @@ export default function Workspace({product}:{product:Product}) {
                     Friends can see this day and receive mood updates. Attached notes stay private.
                   </div>}
                   {snack>0 && <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] rounded-full shadow-xl bg-zinc-950 text-white text-sm py-3 px-5 whitespace-nowrap"><span className="text-emerald-300 mr-2">✓</span>Day saved</div>}
-                  {clearing?<p>Clearing day…</p>:dayReady?<Studio notes={notes} openNote={id=>{
+                  {clearing?<p>Clearing day…</p>:dayReady?<Studio notes={notes} noteHref={journalOnly?id=>noteLink(isDemo?"/myday/demo":"/myday",id):undefined} openNote={id=>{
                     const note=notes.find(n=>n.id===id);
-                    if(note){
-                      if(journalOnly)window.open(noteLink("/myday"+(isDemo?"/demo":""),note.id),"_blank","noopener,noreferrer");
-                      else void go(()=>openLibraryNote(note));
-                    }
+                    if(note&&!journalOnly)void go(()=>openLibraryNote(note));
                   }} key={dayDate} saveDay={()=>void saveMyDay({},true)} date={dayDate} shared={shareToSocial}
                     value={{mood,note:dayNote,image:dayImage,template:postcardTemplate}}
                     update={(patch,save=true)=>{

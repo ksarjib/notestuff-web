@@ -220,7 +220,7 @@ export default function Postcard({active,template,note="",image,mood,weather,dat
 
 type Day={mood:string;template:string;note:string;image:string|null};
 type LinkedNote={id:string;title:string};
-export function Studio({value,update,date,shared,saveDay,notes=[],openNote}:{notes?:LinkedNote[];openNote?:(id:string)=>void;saveDay:()=>void;value:Day;update:(patch:Partial<Day>,save?:boolean)=>void;date:string;shared:boolean}){
+export function Studio({value,update,date,shared,saveDay,notes=[],openNote,noteHref}:{noteHref?:(id:string)=>string;notes?:LinkedNote[];openNote?:(id:string)=>void;saveDay:()=>void;value:Day;update:(patch:Partial<Day>,save?:boolean)=>void;date:string;shared:boolean}){
  const {mood,template,image}=value;
  const d=unpack(image);
  const change=(data:Extras,save=true)=>update({image:pack(data)},save);
@@ -320,7 +320,7 @@ export function Studio({value,update,date,shared,saveDay,notes=[],openNote}:{not
   </div>}
   {!!linked.length&&<div><p className="text-xs opacity-70">Attached notes · Private</p>
    {linked.map(id=>{const n=notes.find(note=>note.id===id);return <div key={id} className="flex items-center gap-3 py-1">
-     <button disabled={!n} className="flex-1 truncate text-left font-medium text-indigo-500 py-2" onClick={()=>openNote?.(id)}>{n?n.title||"Untitled":"Note unavailable"}</button>
+     {n&&noteHref?<a href={noteHref(id)} target="_blank" rel="noopener noreferrer" title="Open in NoteStuff" className="flex-1 truncate text-left font-medium text-indigo-500 py-2">{n.title||"Untitled"} ↗</a>:<button disabled={!n} className="flex-1 truncate text-left font-medium text-indigo-500 py-2" onClick={()=>openNote?.(id)}>{n?n.title||"Untitled":"Note unavailable"}</button>}
      <button aria-label={"Detach "+(n?.title||"note")} onClick={()=>change({...d,noteIds:linked.filter(v=>v!==id)})}>Detach</button>
    </div>})}
   </div>}
