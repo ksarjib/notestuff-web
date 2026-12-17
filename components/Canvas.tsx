@@ -1,4 +1,5 @@
 "use client";
+import Discussion from "./Discussion";
 import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Path, Shape, Stage, Arrow, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
@@ -1827,6 +1828,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             <span>Chat {access !== "owner" ? `(${access})` : ""} {viewers.length > 1 ? `· ${viewers.length} online` : ""}</span>
             <span className="text-xs text-zinc-400">{chatOpen ? "Hide" : "Show"}</span>
           </button>
+          {sharedId&&<Discussion key={sharedId} note={sharedId} open={chatOpen} messages={messages}/>}
           {chatOpen && (
             <div className="px-4 pb-3">
               {chatError && <div role="alert" className="text-sm text-red-600">{chatError}</div>}
