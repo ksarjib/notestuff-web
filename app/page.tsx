@@ -364,7 +364,7 @@ export default function Home() {
       if(explicit)notify(Date.now());
       void loadMyDayHistory();
     };
-    dayQueue.current = dayQueue.current.then(()=>navigator.locks?.request
+    dayQueue.current = dayQueue.current.then(()=>typeof navigator.locks?.request === 'function'
       ?navigator.locks.request("notestuff:day:"+userId+":"+date,work):work()).catch(e=>dayMessage("Save failed · "+e.message));
     return dayQueue.current;
   };
