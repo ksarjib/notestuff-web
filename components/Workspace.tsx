@@ -20,12 +20,13 @@ const Notebook=dynamic(()=>import("@/components/Notebook"));
 import { useState, useEffect, useRef } from "react";
 import Profile,{Avatar} from "@/components/Profile";
 import {MoodHistory,MoodInbox,useMoodInbox} from "@/components/MoodActivity";
-import Friends,{UsernameHint,checkHandle,normalize} from "@/components/Friends";
+import Account from "./Account";
+import Friends from "@/components/Friends";
 import {products,noteLink,type Product} from "@/lib/products";
 
 const Canvas=dynamic(()=>import("@/components/Canvas"),{ssr:false,loading:()=> <p className="p-4">Opening canvas…</p>});
 import { Menu, X, LogOut, Download, Trash2, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
-import {supabase,isDemo} from "@/lib/supabase";
+import {supabase,isDemo,recoveryRedirect} from "@/lib/supabase";
 
 type Space = "notes" | "myday" | "social";
 
@@ -49,14 +50,14 @@ export default function Workspace({product}:{product:Product}) {
     window.addEventListener("focus",probe);
     return ()=>{current=false;window.removeEventListener("focus",probe)};
   },[]);
-  const [isRegistering, setIsRegistering] = useState(false);
-  const [username, setUsername] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
+
+
+
+
   const [displayName, setDisplayName] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [error, setError] = useState("");
+
+
+
   const [loading, setLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [user, setUser] = useState("");
@@ -157,33 +158,30 @@ export default function Workspace({product}:{product:Product}) {
     return ()=>{clearInterval(timer);window.removeEventListener("focus",refresh)};
   },[space,view,userId]);
 
+  const [recovering,recover]=useState(false);
   useEffect(() => {
-    const checkSession = async () => {
-      const { data } = await supabase.auth.getSession();
-      if (data.session?.user) {
-        setUser(data.session.user.email?.split("@")[0] || data.session.user.email || "");
-        setDisplayName(data.session.user.user_metadata?.full_name || data.session.user.user_metadata?.username || data.session.user.email?.split("@")[0] || "Someone");
-        setUserId(data.session.user.id);
-        setIsLoggedIn(true);
-      }
+    let active=true;
+    const accept=(account:{id:string;email?:string;user_metadata?:Record<string,any>})=>{
+      setUser(account.email?.split("@")[0]||"");
+      setDisplayName(account.user_metadata?.full_name||account.user_metadata?.username||account.email?.split("@")[0]||"Someone");
+      setUserId(account.id);
+      setIsLoggedIn(true);
       setLoading(false);
     };
-    checkSession();
-
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        setUser(session.user.email?.split("@")[0] || session.user.email || "");
-        setDisplayName(session.user.user_metadata?.full_name || session.user.user_metadata?.username || session.user.email?.split("@")[0] || "Someone");
-        setUserId(session.user.id);
-        setIsLoggedIn(true);
-      } else {
-        setIsLoggedIn(false);
-        setUser("");
-        setUserId(null);
-      }
+    if(isDemo){
+      void supabase.auth.getSession().then(({data})=>{if(active&&data.session)accept(data.session.user)});
+      return ()=>{active=false};
+    }
+    const {data:listener}=supabase.auth.onAuthStateChange((event,session)=>{
+      if(!active)return;
+      if(event==="PASSWORD_RECOVERY"||(event==="INITIAL_SESSION"&&session&&recoveryRedirect))recover(true);
+      if(session?.user)accept(session.user);
+      else if(event==="SIGNED_OUT"){
+        recover(false);setLoading(false);setIsLoggedIn(false);setUser("");setUserId(null);
+        setNotes([]);setSocialPosts([]);setCurrentNoteId(null);setResolved(false);setView("notes");
+      }else if(event==="INITIAL_SESSION")setLoading(false);
     });
-
-    return () => listener.subscription.unsubscribe();
+    return ()=>{active=false;listener.subscription.unsubscribe()};
   }, []);
 
   useEffect(() => {
@@ -443,51 +441,12 @@ export default function Workspace({product}:{product:Product}) {
     setTargetFolder(folder);
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setLoading(true);
-    const email = username.includes("@") ? username : `${username}@notestuff.app`;
-    const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
-    setLoading(false);
-    if (signInError) setError(signInError.message);
-  };
-
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    if (password !== confirmPassword) {
-      setError("Passwords do not match");
-      return;
-    }
-    setLoading(true);
-    const emailAddr=email.trim();
-    const problem=friendsReady?await checkHandle(username):"";
-    if(problem){setLoading(false);setError(problem);return}
-    const { error: signUpError } = await supabase.auth.signUp({
-      email: emailAddr,
-      password,
-      options: {
-        emailRedirectTo: window.location.origin+window.location.pathname,
-        data: { full_name: fullName.trim(), username: normalize(username) },
-      },
-    });
-    setLoading(false);
-    if (signUpError) {
-      setError((friendsReady&&await checkHandle(username))||signUpError.message);
-    } else {
-      setUsername(emailAddr);
-      setIsRegistering(false);
-      const { error: signInError } = await supabase.auth.signInWithPassword({ email: emailAddr, password });
-      if (signInError) setError("Account created. Please sign in.");
-    }
-  };
-
   const handleLogout = async () => {
     if(isDemo){resetDemo();return}
     if (leave.current && !(await leave.current())) return;
     showSettings(false);
-    await supabase.auth.signOut();
+    const {error}=await supabase.auth.signOut({scope:"local"});
+    if(error){alert("Could not sign out. Check your connection and try again.");return}
     setResolved(false);
     setSaveTitle("Untitled Note");
     setVersions([]);preview(null);jumpDate.current="";notify(0);filterFeed(initialFilter());filterPast(initialFilter());limitFeed(50);
@@ -495,9 +454,7 @@ export default function Workspace({product}:{product:Product}) {
     setSyncError("");setSocialPosts([]); setDayNote(""); setDayImage(null); setShareToSocial(false);
     window.history.replaceState({}, "", window.location.pathname);
     setMenuOpen(false);
-    setUsername("");
-    setPassword("");
-    setConfirmPassword("");
+
     setNotes([]);chooseCategory(null);
     setCurrentNoteId(null);
     setView("notes");
@@ -646,62 +603,7 @@ export default function Workspace({product}:{product:Product}) {
     );
   }
 
-  if (!isLoggedIn) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-zinc-950 dark:to-zinc-900 p-4">
-        <div className="w-full max-w-sm bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-8">
-          <div className="text-center mb-6">
-            <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-600 text-white mb-3">
-              <Logo size={24} />
-            </div>
-            <h1 className={"text-2xl font-bold "+(journalOnly?"text-orange-600":"text-indigo-600")}>{brand.name}</h1>
-            <p className="text-sm text-zinc-500 mt-1">{brand.description}</p>
-          </div>
-          <form onSubmit={isRegistering ? handleRegister : handleLogin} className="space-y-4">
-            {isRegistering ? (
-              <>
-                <div>
-                  <label className="block text-sm font-medium mb-1">Full name</label>
-                  <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Your name" required />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium mb-1">Username</label>
-                  <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="username" autoComplete="username" autoCorrect="off" autoCapitalize="none" maxLength={30} required />
-                  {friendsReady&&<UsernameHint value={username}/>}
-                </div>
-                <div>
-                  <label className="block text-sm font-medium mb-1">Email</label>
-                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="you@example.com" required />
-                </div>
-              </>
-            ) : (
-              <div>
-                <label className="block text-sm font-medium mb-1">Email or username</label>
-                <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="you@example.com" required />
-              </div>
-            )}
-            <div>
-              <label className="block text-sm font-medium mb-1">Password</label>
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="••••••••" required />
-            </div>
-            {isRegistering && (
-              <div>
-                <label className="block text-sm font-medium mb-1">Confirm Password</label>
-                <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="Confirm password" required />
-              </div>
-            )}
-            {error && <p className="text-sm text-red-600">{error}</p>}
-            <button type="submit" disabled={loading} className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-medium transition">
-              {loading ? "Please wait…" : isRegistering ? "Create account" : "Sign in"}
-            </button>
-          </form>
-          <button type="button" onClick={() => { setIsRegistering(!isRegistering); setError(""); setConfirmPassword(""); }} className="w-full mt-4 text-sm text-indigo-600 hover:underline">
-            {isRegistering ? "Already have an account? Sign in" : "Need an account? Register"}
-          </button>
-        </div>
-      </div>
-    );
-  }
+  if (!isLoggedIn || recovering) return <Account product={product} recovering={recovering} finish={()=>recover(false)} />;
 
   const openLibraryNote=(note:Summary)=>{
     setSpace("notes");setMenuOpen(false);setCurrentNoteId(note.id);
