@@ -14,9 +14,10 @@ import NoteTree from "@/components/NoteTree";
 import type {Category,Summary} from "@/lib/noteKinds";
 import Notebook from "@/components/Notebook";
 import { useState, useEffect, useRef } from "react";
+import Profile,{Avatar} from "@/components/Profile";
 import Friends,{UsernameHint,checkHandle,normalize} from "@/components/Friends";
 import Canvas from "@/components/Canvas";
-import { Menu, X, LogOut, Download, Trash2, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Settings, User, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
+import { Menu, X, LogOut, Download, Trash2, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
 type NoteSummary = Summary;
@@ -73,11 +74,24 @@ export default function Home() {
   const [syncError,setSyncError]=useState("");
   const [shareToSocial, setShareToSocial] = useState(false);
   const [settings, showSettings] = useState(false);
-  const [profileName, editName] = useState("");
+  const [socialPosts, setSocialPosts] = useState<any[]>([]);
+  const [avatars,setAvatars]=useState<Record<string,string|null>>({});
+  const authorIds=Array.from(new Set([userId,...socialPosts.map(post=>post.user_id)].filter(Boolean))).sort().join(",");
+  useEffect(()=>{
+    let live=true;
+    if(!userId){setAvatars({});return}
+    void supabase.from("ns_handles").select("id,avatar").in("id",authorIds.split(",")).then(({data})=>{
+      if(live&&data)setAvatars(Object.fromEntries(data.map(p=>[p.id,p.avatar])));
+    });
+    return ()=>{live=false};
+  },[userId,authorIds]);
+  const profileButton=<button onClick={()=>{setMenuOpen(false);showSettings(true)}} className="w-full flex items-center gap-3 p-2 text-left rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800">
+    <Avatar name={displayName} src={userId?avatars[userId]:null}/>
+    <span className="min-w-0"><span className="block truncate font-medium text-sm">{displayName}</span><span className="text-xs text-indigo-600 dark:text-indigo-300">My profile</span></span>
+  </button>;
   const [showShareConfirm, setShowShareConfirm] = useState(false);
   const [postcardTemplate, setPostcardTemplate] = useState<string>("cool");
   const [dayImage, setDayImage] = useState<string | null>(null);
-  const [socialPosts, setSocialPosts] = useState<any[]>([]);
   const feedBox=useRef<HTMLDivElement>(null);
   const [audiblePost,setAudiblePost]=useState<string|null>(null);
   useEffect(()=>{
@@ -623,6 +637,7 @@ export default function Home() {
 
   const handleLogout = async () => {
     if (leave.current && !(await leave.current())) return;
+    showSettings(false);
     await supabase.auth.signOut();
     setResolved(false);
     setSaveTitle("Untitled Note");
@@ -879,15 +894,7 @@ export default function Home() {
           })}
         </nav>
         <div className="p-3 border-t space-y-1">
-          <button onClick={()=>{editName(displayName);showSettings(true);}} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm text-zinc-600 dark:text-zinc-400">
-            <Settings size={16} /> Settings
-          </button>
-          <div className="flex items-center gap-2 px-3 py-2 text-sm">
-            <div className="w-7 h-7 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center">
-              <User size={14} className="text-indigo-600" />
-            </div>
-            <span className="truncate">{user}</span>
-          </div>
+          {profileButton}
           <button onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 text-sm">
             <LogOut size={16} /> Log out
           </button>
@@ -945,6 +952,7 @@ export default function Home() {
                 <button onClick={() => setMenuOpen(false)} className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800"><X size={18} /></button>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1">
+                {profileButton}
                 {spaces.map((s) => {
                   if(s.id==="notes")return libraryTree;
             const Icon = s.icon;
@@ -1136,9 +1144,7 @@ export default function Home() {
                     return (
                       <div key={post.id} data-feed-post={post.id} className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
                         <div className="flex items-center gap-3 mb-3">
-                          <div className="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-indigo-600 font-medium">
-                            {name[0]?.toUpperCase()}
-                          </div>
+                          <Avatar name={name} src={avatars[post.user_id]}/>
                           <div>
                             <div className="font-medium text-sm">{name}</div>
                             <div className="text-xs text-zinc-500">{post.type === "myday" ? "Shared from My Day" : "Shared a Canvas"} · {time}</div>
@@ -1200,19 +1206,9 @@ export default function Home() {
       </div>
 
       {/* Share confirmation dialog */}
-      {settings && <div className="fixed inset-0 z-[90] bg-black/40 grid place-items-center p-4">
-        <form className="w-full max-w-sm p-5 rounded-xl bg-white dark:bg-zinc-900 space-y-4" onSubmit={async e=>{
-          e.preventDefault();
-          if (!profileName.trim()) return;
-          const {error}=await supabase.auth.updateUser({data:{full_name:profileName.trim()}});
-          if(error) return alert(error.message);
-          setDisplayName(profileName.trim());showSettings(false);
-        }}>
-          <h2 className="font-semibold">Profile settings</h2>
-          <label className="block text-sm">Display name<input required maxLength={60} value={profileName} onChange={e=>editName(e.target.value)} className="mt-1 w-full border rounded-lg p-2 bg-transparent"/></label>
-          <div className="flex justify-end gap-4"><button type="button" onClick={()=>showSettings(false)}>Cancel</button><button className="px-4 py-2 rounded-lg bg-indigo-600 text-white">Save</button></div>
-        </form>
-      </div>}
+      {settings&&userId&&<Profile key={userId} id={userId} initial={displayName} close={()=>showSettings(false)} saved={(name,photo)=>{
+        setDisplayName(name);setAvatars(old=>({...old,[userId]:photo}));
+      }}/>}
       {showShareConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowShareConfirm(false)}>
           <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
