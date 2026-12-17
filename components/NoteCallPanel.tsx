@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {supabase,isDemo} from "@/lib/supabase";
+import {createPortal} from "react-dom";
 import {Phone,PhoneOff,Mic,MicOff} from "lucide-react";
 
 // Sentence graph ranking for browsers without a local generative model.
@@ -50,6 +51,47 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
  const [blocked,unblock]=useState(false);
  const current=useRef<Call|null>(null);
  const audio=useRef<HTMLAudioElement>(null);
+ const [ignored,dismiss]=useState("");
+ const incoming=!state && room && !room.busy && !room.mine && ignored!==room.token ? room.token : "";
+ const bell=useRef<AudioContext|null>(null);
+ useEffect(()=>{
+   if(isDemo||!window.AudioContext)return;
+   // Mobile browsers may require a gesture before a ringtone can play.
+   const unlock=()=>{
+     try{
+       const ctx=bell.current??=new AudioContext();
+       if(ctx.state!=="running")void ctx.resume().catch(()=>{});
+     }catch{}
+   };
+   document.addEventListener("click",unlock);
+   document.addEventListener("keydown",unlock);
+   return ()=>{
+     document.removeEventListener("click",unlock);
+     document.removeEventListener("keydown",unlock);
+     void bell.current?.close();bell.current=null;
+   };
+ },[]);
+ useEffect(()=>{
+   if(!incoming||!window.AudioContext)return;
+   const ring=()=>{
+     if(document.hidden)return;
+     let ctx=bell.current;
+     try{ctx=bell.current??=new AudioContext()}catch{return}
+     if(ctx.state!=="running")return;
+     const t=ctx.currentTime;
+     const tone=ctx.createOscillator(),gain=ctx.createGain();
+     tone.frequency.setValueAtTime(660,t);
+     tone.frequency.setValueAtTime(880,t+.21);
+     gain.gain.setValueAtTime(0,t);
+     gain.gain.linearRampToValueAtTime(.09,t+.025);
+     gain.gain.linearRampToValueAtTime(0,t+.54);
+     tone.connect(gain).connect(ctx.destination);
+     tone.start(t);tone.stop(t+.55);
+   };
+   ring();
+   const timer=setInterval(ring,2400);
+   return ()=>clearInterval(timer);
+ },[incoming]);
  async function signal(action:string,token?:string,sdp?:string){
    const {data,error}=await supabase.rpc("ns_audio",{nid:note,action,token,sdp});
    if(error)throw new Error(error.message);
@@ -78,12 +120,22 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
    return ()=>{window.removeEventListener("pagehide",leave);leave()};
  },[note]);
  useEffect(()=>{
-   if(isDemo||!open||state)return;
-   let live=true;
-   const check=()=>signal("peek").then(r=>{if(live)setRoom(r)}).catch(()=>{if(live)tell("Call availability unavailable")});
-   check();const timer=setInterval(check,5000);
-   return ()=>{live=false;clearInterval(timer)};
- },[open,state,note]);
+   if(isDemo||state)return;
+   let live=true,pending=false;
+   const check=async()=>{
+     if(document.hidden||pending)return;
+     pending=true;
+     try{
+       const r=await signal("peek");
+       if(live){setRoom(r);tell(msg=>msg==="Cannot check for calls"?"":msg)}
+     }catch{if(live){setRoom(null);tell("Cannot check for calls")}}
+     finally{pending=false}
+   };
+   void check();
+   const timer=setInterval(check,3000);
+   document.addEventListener("visibilitychange",check);
+   return ()=>{live=false;clearInterval(timer);document.removeEventListener("visibilitychange",check)};
+ },[state,note]);
  function wire(c:Call,ch:RTCDataChannel){
    c.channel=ch;
    ch.onmessage=event=>{
@@ -104,6 +156,7 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
    if(!navigator.mediaDevices?.getUserMedia||!window.RTCPeerConnection){tell("Audio calls require microphone and WebRTC support.");return}
    const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
    const c:Call={pc,token:join?room!.token:crypto.randomUUID(),owner:!join};
+   if(join)dismiss(c.token);
    current.current=c;status("Connecting…");tell("");update([]);show("");
    try{
      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
@@ -113,6 +166,7 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
      pc.ontrack=e=>{if(audio.current&&current.current===c){audio.current.srcObject=e.streams[0]||new MediaStream([e.track]);void play()}};
      pc.onconnectionstatechange=()=>{
        if(current.current!==c)return;
+       if(pc.connectionState==="disconnected")status("Reconnecting…");
        if(pc.connectionState==="connected"){clearTimeout(c.timeout);status("Live")}
        if(["failed","closed"].includes(pc.connectionState))end(c,"Connection failed. Try another network.");
      };
@@ -132,7 +186,7 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
      await signal(join?"answer":"offer",c.token,pc.localDescription!.sdp);
      c.joined=true;
      if(current.current!==c){await signal("leave",c.token);return}
-     if(!join)status("Waiting for collaborator…");
+     if(!join)status("Ringing…");
      let polling=false;
      const poll=async()=>{
        if(polling||current.current!==c)return;
@@ -141,11 +195,14 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
          const r=await signal("poll",c.token);
          if(current.current!==c)return;
          if(r?.token!==c.token){end(c);return}
-         if(!join||!r.answer||pc.remoteDescription)return;
+         // Only the caller receives an answer. The guest already applied the offer.
+         if(!c.owner||!r.answer||pc.remoteDescription)return;
+         status("Connecting…");
          await pc.setRemoteDescription({type:"answer",sdp:r.answer});
        }catch{end(c,"Signaling interrupted")}finally{polling=false}
      };
-     c.poll=window.setInterval(poll,3500);
+     c.poll=window.setInterval(poll,2000);
+     void poll();
    }catch(e){end(c,e instanceof Error?e.message:"Unable to start audio")}
  }
  function transcribe(){
@@ -181,7 +238,12 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
  const button="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 font-medium bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50";
  return <section className="px-3 text-xs">
    <audio ref={audio} autoPlay playsInline/>
-   {(open||state)&&<div className="flex flex-wrap gap-2 items-center pb-2">
+   {incoming&&createPortal(<aside role="alert" className="fixed inset-x-3 top-[max(1rem,env(safe-area-inset-top))] z-[9999] mx-auto flex max-w-md flex-wrap items-center gap-3 rounded-2xl bg-zinc-900 p-4 text-sm text-white shadow-xl ring-1 ring-white/20">
+     <div className="flex flex-1 items-center gap-2 font-semibold"><Phone size={18}/>Incoming audio call</div>
+     <button className="rounded-xl bg-zinc-700 px-3 py-3" onClick={()=>dismiss(incoming)}>Dismiss</button>
+     <button className="rounded-xl bg-emerald-700 px-4 py-3 font-semibold" onClick={()=>start(true)}>Answer</button>
+   </aside>,document.body)}
+   {(open||state||info||room?.mine)&&<div className="flex flex-wrap gap-2 items-center pb-2">
      {state?<><span role="status" className="font-medium text-emerald-600">{state}</span>
        <button className={button} onClick={()=>{
          if(isDemo){mute(!muted);return}
@@ -195,11 +257,11 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
        {state==="Live"&&<button disabled={muted} onClick={transcribe} className={button}>{captions?"Stop transcription":"Transcribe me"}</button>}
        {peerCaptions&&<span>Peer sharing captions</span>}
        {blocked&&<button className={button} onClick={play}>Enable sound</button>}
-     </>:<button className={button} disabled={room?.busy||room?.mine} onClick={()=>start(!!room)}><Phone size={15}/>{room?.busy?"Call full":room?.mine?"Call already open":room?"Join call":isDemo?"Try demo call":"Start audio call"}</button>}
+     </>:<button className={button} disabled={room?.busy||room?.mine} onClick={()=>start(!!room)}><Phone size={15}/>{room?.busy?"Call full":room?.mine?"Call open on this account · Join with another account":room?"Join call":isDemo?"Try demo call":"Start audio call"}</button>}
      {info&&<span role="status">{info}</span>}
    </div>}
    {open&&<div className="pb-2 space-y-2">
-     {state&&!isDemo&&<p>Two-person call · Open Chat on the same note to join. Each person controls their own transcription.</p>}
+     {state&&!isDemo&&<p>Two-person call · Keep the same note open on two different accounts. Each person controls their own transcription.</p>}
      {lines.length>0&&<details><summary>Shared transcript · available until you leave this note or start another call</summary>
        <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-sans select-text">{lines.join("\n")}</pre></details>}
      <div className="flex items-center flex-wrap gap-1">
