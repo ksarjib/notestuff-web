@@ -21,15 +21,23 @@ const styles=[
  ["snow","Minimal","#212126","#fafafa","•","sans-serif"]
 ];
 let stopCurrent:(()=>void)|undefined;
-function Player({id}:{id:number}){
+let feedAudio:HTMLAudioElement|undefined;
+function Player({id,active}:{id:number;active?:boolean}){
  const [failure,warn]=useState("");
  const [playing,set]=useState(false);
  const stop=useRef<(()=>void)|null>(null);
+ useEffect(()=>{
+   if(active===undefined)return;
+   stop.current?.();warn("");
+   if(!active)return ()=>stop.current?.();
+   const timer=window.setTimeout(()=>{if(!stop.current && !document.hidden)play(true)},180);
+   return ()=>{window.clearTimeout(timer);stop.current?.()};
+ },[active,id]);
  useEffect(()=>()=>stop.current?.(),[id]);
  const song=tracks[id];
  if(!song)return null;
- function play(){
-  if(playing){stop.current?.();return}
+ function play(automatic=false){
+  if(!automatic && stop.current){stop.current();return}
   stopCurrent?.();
   warn("");
   const beat=60/([112,64,70,96,88,78,134,76][Math.floor(id/2)]+id%2*6);
@@ -65,23 +73,25 @@ function Player({id}:{id:number}){
   tag(36,"data");wav.setUint32(40,frames*2,true);
   pcm.forEach((v,i)=>wav.setInt16(44+i*2,Math.max(-1,Math.min(1,v*1.8))*32767,true));
   const url=URL.createObjectURL(new Blob([buffer],{type:"audio/wav"}));
-  const audio=new Audio(url);
+  const audio=active===undefined ? new Audio() : (feedAudio??=new Audio());
+ audio.src=url;
+ audio.loop=active===true;
   const finish=()=>{
    if(stop.current!==finish)return;
-   audio.pause();URL.revokeObjectURL(url);set(false);stop.current=null;
+   audio.onended=null;audio.pause();audio.removeAttribute("src");URL.revokeObjectURL(url);set(false);stop.current=null;
    if(stopCurrent===finish)stopCurrent=undefined;
   };
   stop.current=stopCurrent=finish;
   audio.onended=finish;
   set(true);
-  audio.play().catch(()=>{if(stop.current===finish){finish();warn("Playback failed. Tap to retry.")}});
+  audio.play().catch(()=>{if(stop.current===finish){finish();warn(active?"Tap to enable sound":"Playback failed. Tap to retry.")}});
  }
- return <button type="button" className="text-sm font-medium py-2" onClick={play}>{playing?"■ Stop":"▶ Play"} · {song.name} {failure}</button>
+ return <button type="button" className="text-sm font-medium py-2" onClick={()=>play()}>{playing?"■ Stop":"▶ Play"} · {song.name} {failure}</button>
 }
 
-type Props={template?:string;note?:string;image?:string|null;mood?:string;weather?:string;date?:string;children?:ReactNode;
+type Props={active?:boolean;template?:string;note?:string;image?:string|null;mood?:string;weather?:string;date?:string;children?:ReactNode;
  onEdit?:(text:string)=>void;onSave?:()=>void;change?:(value:Extras,save?:boolean)=>void};
-export default function Postcard({template,note="",image,mood,weather,date,onEdit,onSave,change}:Props){
+export default function Postcard({active,template,note="",image,mood,weather,date,onEdit,onSave,change}:Props){
  const d=unpack(image);
  const [,name,ink,base,mark,fontFamily]=styles.find(s=>s[0]===template)||styles[1];
  const tint=d.colors?.[template||"cool"];
@@ -178,7 +188,7 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
    {d.signature && <p style={{fontFamily:"cursive"}} className="text-right text-xl break-words">— {d.signature}</p>}
    <div className="flex justify-between items-center flex-wrap text-xs gap-2 mt-2">
     <span>{[d.weather||weather,d.place].filter(Boolean).join(" · ")}</span>
-    {d.song!==null && <Player id={d.song}/>}
+    {d.song!==null && <Player id={d.song} active={active}/>}
    </div>
    {d.stickers.map((s,i)=><span key={i} className="absolute select-none text-3xl grid place-items-center" style={{width:60,height:60,WebkitTouchCallout:"none",WebkitUserSelect:"none",left:s.x+"%",top:s.y+"%",transform:"translate(-50%,-50%)",touchAction:"none",pointerEvents:change?"auto":"none",cursor:"grab"}}
     onContextMenu={e=>e.preventDefault()}
