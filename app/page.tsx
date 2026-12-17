@@ -58,9 +58,7 @@ export default function Home() {
   // My Day state (placeholders)
   const [mood, setMood] = useState("neutral");
   const [dayNote, setDayNote] = useState("");
-  const syncPost = useRef<string|null>(null);
-  const [syncingDay,setSyncingDay] = useState(false);
-  const trackSync = (id:string|null)=>{syncPost.current=id;setSyncingDay(!!id)};
+  const [syncError,setSyncError]=useState("");
   const [shareToSocial, setShareToSocial] = useState(false);
   const [settings, showSettings] = useState(false);
   const [profileName, editName] = useState("");
@@ -287,19 +285,11 @@ export default function Home() {
     readyDay(false);
     dayMessage("");
     await dayQueue.current;
-    trackSync(null);setDayDate(date);setVersions([]);preview(null);setShareToSocial(false);
+    setDayDate(date);setVersions([]);preview(null);setShareToSocial(false);
     dayTop.current?.scrollIntoView({block:"start"});
     const { data,error } = await supabase.from("my_day_posts").select("*").eq("user_id", userId).eq("date", date).order("updated_at",{ascending:false}).limit(1).maybeSingle();
     if(revision!==dayRevision.current)return;
     if(error){dayMessage("Could not load this day. Try again.");return}
-    if(data?.shared_to_social){
-      const live=await supabase.from("social_posts").select("id").eq("user_id",userId)
-        .eq("type","myday").eq("source_id",data.id).eq("content->>autoSync","true")
-        .order("created_at",{ascending:false}).limit(1).maybeSingle();
-      if(revision!==dayRevision.current)return;
-      if(live.error){dayMessage("Could not check Social sharing. Try again.");return}
-      trackSync(live.data?.id??null);
-    }
     setMood(data?.mood||"neutral");
     setDayNote(data?.note||"");
     setVersions(historyOf(data?.image_url));
@@ -341,10 +331,9 @@ export default function Home() {
       if (saved.error) throw saved.error;
       const source = saved.data.id;
       setVersions(historyOf(archived));
-      const automatic = override?.shared===undefined && !!syncPost.current && payload.shared_to_social;
+      const automatic = override?.shared===undefined && payload.shared_to_social && shareToSocial;
       const shared = automatic ? hasPublicContent(payload.note,payload.image_url) : override?.shared;
       if(override?.shared===undefined && !payload.shared_to_social){
-        trackSync(null);
         setShareToSocial(false);
       }
       try {
@@ -352,29 +341,29 @@ export default function Home() {
           const match = () => supabase.from("social_posts").select("id").eq("user_id",userId)
             .eq("type","myday").eq("source_id",source).order("created_at",{ascending:false});
           const ids:string[]=[];
-          if(automatic && shared && syncPost.current){
-            ids.push(syncPost.current);
-          }else{
-            const previous = await match();
-            if (previous.error) throw previous.error;
-            ids.push(...previous.data.map(p=>p.id));
-            // Adopt a pre-fix share if the first insert happened before My Day returned its ID.
+          const previous = await match();
+          if(previous.error)throw previous.error;
+          ids.push(...previous.data.map(row=>row.id));
+          if(!ids.length || !shared){
             const legacy = await supabase.from("social_posts").select("id").eq("user_id",userId)
               .eq("type","myday").is("source_id",null).eq("content->>date",date).order("created_at",{ascending:false});
-            if (legacy.error) throw legacy.error;
+            if(legacy.error)throw legacy.error;
             ids.push(...legacy.data.map(row=>row.id));
           }
-          let liveId:string|null=null;
+          if(automatic && shared && !ids.length)throw new Error("No linked post. Use Share to Social to reconnect it.");
           if (shared) {
             const post = {user_id:userId,source_id:source,type:"myday",title:"My Day",
               content:{autoSync:true,note:payload.note,mood:payload.mood,template:payload.template,author:displayName,day:publicMedia(payload.image_url),date},
               image_url:unpack(payload.image_url).photos[0]||null};
             const edit = () => supabase.from("social_posts").update(post).eq("id",ids[0]).eq("user_id",userId).eq("type","myday");
-            const result = await (automatic ? edit().eq("source_id",source).eq("content->>autoSync","true")
-              : ids.length ? edit()
-              : supabase.from("social_posts").insert(post)).select("id").single();
-            if (result.error) throw result.error;
-            liveId=result.data.id;
+            const result = await (ids.length ? edit() : supabase.from("social_posts").insert(post))
+              .select("id,content,image_url").single();
+            if(result.error)throw result.error;
+            const storedCard=result.data.content;
+            if(!storedCard || result.data.image_url!==post.image_url ||
+              Object.entries(post.content).some(([key,value])=>storedCard[key]!==value)){
+              throw new Error("The returned postcard differs from the saved day.");
+            }
           } else if (ids.length) {
             const removed = await supabase.from("social_posts").delete().eq("user_id",userId).in("id",ids).select("id");
             if (removed.error || removed.data?.length !== ids.length) throw removed.error || new Error("Could not unpublish");
@@ -383,15 +372,18 @@ export default function Home() {
             const flag = await supabase.from("my_day_posts").update({shared_to_social:shared}).eq("id",source).select("id").single();
             if (flag.error) throw flag.error;
           }
-          trackSync(liveId);
+          setSyncError('');
           setShareToSocial(shared);
           void loadSocialFeed();
         }
-      } catch {
-        dayMessage("Day saved, but Social could not be updated. Check sharing and try again.");
+      } catch (error) {
+        const code=(error as {code?:string})?.code;
+        const message="My Day saved · Social sync failed for "+date+" ("+(code||"verification failed")+"). Open My Day and retry sync.";
+        setSyncError(message);
+        dayMessage(message);
         return;
       }
-      dayMessage("");
+      dayMessage(shared ? "Synced to Social" : "");
       if(explicit)notify(Date.now());
       void loadMyDayHistory();
     };
@@ -452,11 +444,12 @@ export default function Home() {
     if (space !== "social" || !userId) return;
     feedVersion.current++;
     const refresh = () => { if (!document.hidden) void loadSocialFeed(); };
-    const timer=setTimeout(refresh,220);
+    let active=true;
+    void dayQueue.current.then(()=>{if(active)refresh()});
     const channel = supabase.channel("feed:"+userId).on("postgres_changes",
       {event:"*",schema:"public",table:"social_posts"},refresh).subscribe();
     window.addEventListener("focus",refresh);
-    return ()=>{clearTimeout(timer);window.removeEventListener("focus",refresh);void supabase.removeChannel(channel);};
+    return ()=>{active=false;window.removeEventListener("focus",refresh);void supabase.removeChannel(channel);};
   },[space,userId,feedFilter,feedLimit]);
 
   const related = (id:string):string[] => socialPosts.find(p=>p.id===id)?.postIds ?? [id];
@@ -583,7 +576,7 @@ export default function Home() {
     setSaveTitle("Untitled Note");
     setVersions([]);preview(null);jumpDate.current="";notify(0);filterFeed(initialFilter());filterPast(initialFilter());limitFeed(50);
     dayRevision.current++;readyDay(false);setMyDayHistory([]);setViewingHistory(null);
-    setSocialPosts([]); setDayNote(""); setDayImage(null); setShareToSocial(false);
+    setSyncError("");setSocialPosts([]); setDayNote(""); setDayImage(null); setShareToSocial(false);
     window.history.replaceState({}, "", window.location.pathname);
     setMenuOpen(false);
     setUsername("");
@@ -721,7 +714,7 @@ export default function Home() {
               <StickyNote size={24} />
             </div>
             <h1 className="text-2xl font-bold text-indigo-600">NoteStuff</h1>
-            <p className="text-sm text-zinc-500 mt-1">Notes · My Day · Social</p>
+            <p className="text-sm text-zinc-500 mt-1">My Day · Social · My Notes</p>
           </div>
           <form onSubmit={isRegistering ? handleRegister : handleLogin} className="space-y-4">
             {isRegistering ? (
@@ -929,8 +922,7 @@ export default function Home() {
 
                   <div className="text-xs mb-2" role="status">{dayStatus}</div>
                   {dayReady&&shareToSocial&&<div className="text-xs mb-2">
-                    {syncingDay?"Saved edits sync to Social · Attached notes stay private":
-                      <button className="font-semibold text-indigo-500 py-2" disabled={publishing} onClick={()=>setShowShareConfirm(true)}>Older version shared · Update & sync to Social</button>}
+                    Sharing is on · Saving updates Social. Attached notes stay private.
                   </div>}
                   {snack>0 && <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] rounded-full shadow-xl bg-zinc-950 text-white text-sm py-3 px-5 whitespace-nowrap"><span className="text-emerald-300 mr-2">✓</span>Day saved</div>}
                   {clearing?<p>Clearing day…</p>:dayReady?<Studio notes={notes} openNote={id=>{
@@ -967,8 +959,8 @@ export default function Home() {
                   </div>
 
                 <div className="text-xs mt-2 mb-4 leading-5 text-slate-500 dark:text-zinc-400">
-                 {shareToSocial?<><p className="text-amber-700 dark:text-amber-300">{syncingDay?"Saved edits and restored versions update this post automatically. Turn sharing off before making private edits.":"Only the last shared version is visible. Enable sync to publish your current edits and future changes."}</p>
-                 <button className="font-semibold text-indigo-500 py-2" disabled={publishing||!dayReady} onClick={()=>setShowShareConfirm(true)}>{syncingDay?"Retry sync":"Update & sync to Social"}</button></>:
+                 {shareToSocial?<><p className="text-amber-700 dark:text-amber-300">Saved edits and restored versions update this post automatically. Turn sharing off before making private edits.</p>
+                 <button className="font-semibold text-indigo-500 py-2" disabled={publishing||!dayReady} onClick={()=>setShowShareConfirm(true)}>Sync now</button></>:
                  "Private by default. Sharing makes your post, photos and location visible to others on Social."}
                 </div>
                 {dayReady&&<button className="text-sm text-red-600 dark:text-red-400 mb-4 py-2" disabled={clearing||publishing} onClick={clearDay}>Clear My Day</button>}
@@ -984,7 +976,7 @@ export default function Home() {
                  <section role="dialog" aria-label="Previous version" className="rounded-2xl p-5 bg-white dark:bg-zinc-900 w-full max-w-lg max-h-[90dvh] overflow-auto">
                   <p>{new Date(previewVersion.updated_at).toLocaleString()}</p>
                   <Postcard {...previewVersion} date={dayDate} image={previewVersion.image_url}/>
-                  <p className="text-sm mb-4">Restoring keeps the current version in history. {syncingDay?"This version will also replace your Social post.":"Social stays unchanged."}</p>
+                  <p className="text-sm mb-4">Restoring keeps the current version in history. {shareToSocial?"This version will also replace your Social post.":"Social stays unchanged."}</p>
                   <div className="flex justify-between"><button onClick={()=>preview(null)}>Cancel</button>
                    <button className="rounded-xl px-4 py-2 bg-indigo-600 text-white" onClick={()=>{
                     const v=previewVersion;preview(null);setMood(v.mood);setDayImage(v.image_url);setDayNote(v.note);setPostcardTemplate(v.template);
@@ -1053,6 +1045,7 @@ export default function Home() {
 
                 <button className="text-sm text-indigo-500 mb-3" onClick={loadSocialFeed}>Refresh feed</button>
                 {hasMore && <button className="ml-4 text-sm text-indigo-500" onClick={()=>limitFeed(n=>n+50)}>Show older posts</button>}
+                {syncError && <p role="alert" className="text-sm text-red-500">{syncError}</p>}
                 {feedError && <p role="alert">{feedError}</p>}
                 {socialLoading && <div className="text-center text-zinc-400 py-8">Loading feed…</div>}
                 {!socialLoading && socialPosts.length === 0 && (
