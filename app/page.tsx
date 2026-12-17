@@ -636,6 +636,30 @@ export default function Home() {
   const restoring=useRef(false);
   const pendingBack=useRef(false);
   const main=useRef<HTMLElement>(null);
+  const shell=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const viewport=window.visualViewport,root=shell.current;
+    if(!root||!viewport||space!=="notes"||view!=="canvas")return;
+    const reset=()=>{
+      root.style.removeProperty("height");
+      root.style.removeProperty("top");
+      delete root.dataset.keyboard;
+    };
+    const fit=()=>{
+      if(viewport.scale!==1){reset();return}
+      root.style.height=viewport.height+"px";
+      root.style.top=viewport.offsetTop+"px";
+      root.dataset.keyboard=String(window.innerHeight-viewport.height>120);
+    };
+    fit();
+    viewport.addEventListener("resize",fit);
+    viewport.addEventListener("scroll",fit);
+    return ()=>{
+      viewport.removeEventListener("resize",fit);
+      viewport.removeEventListener("scroll",fit);
+      reset();
+    };
+  },[space,view,isLoggedIn]);
   const offsets=useRef<Record<string,number>>({});
   useEffect(()=>{
     if(!isLoggedIn||!resolved){
@@ -812,7 +836,7 @@ export default function Home() {
   ];
 
   return (
-    <div className="flex h-[100dvh] overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+    <div ref={shell} className={(space==="notes"&&view==="canvas"?"fixed inset-x-0 top-0 ":"")+"group/shell flex h-[100dvh] overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"}>
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex w-64 flex-col border-r border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shrink-0">
         <div className="flex items-center gap-2 px-5 py-4 border-b">
@@ -935,7 +959,7 @@ export default function Home() {
           )}
 
           {resolved && space === "notes" && view === "canvas" && (
-            <Canvas seed={seed}
+            <Canvas seed={seed} savedKind={notes.find(n=>n.id===currentNoteId)?.tags?.find(tag=>tag.startsWith("notestuff:type:"))}
               key={JSON.stringify([userId, currentNoteId, editorVersion])}
               userId={userId}
               currentNoteId={currentNoteId}
@@ -1140,7 +1164,7 @@ export default function Home() {
         </main>
 
         {/* Mobile Bottom Navigation */}
-        <nav className="md:hidden flex items-center justify-around border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] shrink-0">
+        <nav className="md:hidden group-data-[keyboard=true]/shell:hidden flex items-center justify-around border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] shrink-0">
           {spaces.map((s) => {
             const Icon = s.icon;
             const active = space === s.id;
