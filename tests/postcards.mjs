@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { groupPosts } from "../lib/groupPosts.ts";
+const a={id:"1",source_id:"first",user_id:"a",type:"myday",created_at:"2026-12-16T10:31:00Z",content:{note:"same"}};
+const b={...a,id:"2",source_id:null};
+test("legacy share retains comment and reaction IDs",()=>assert.deepEqual(groupPosts([a,b])[0].postIds,["1","2"]));
+test("distinct authors and dates stay separate",()=>assert.equal(groupPosts([a,{...b,user_id:"b"},{...b,id:"3",created_at:"2026-12-11"}]).length,3));
+test("distinct sources stay separate",()=>assert.equal(groupPosts([a,{...b,source_id:"other"}]).length,2));
+test("canvas snapshots stay separate",()=>assert.equal(groupPosts([a,{...b,type:"canvas"}]).length,2));
+test("newest version wins for the same source",()=>assert.equal(groupPosts([a,{...a,id:"3"}])[0].id,"1"));
