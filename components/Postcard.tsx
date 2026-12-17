@@ -171,6 +171,10 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
     <p style={{visibility:onEdit?"hidden":"visible"}}>{note+"\u200b"}</p>
     {onEdit&&<textarea aria-label="My Day message" className="absolute inset-0 w-full h-full resize-none overflow-hidden bg-transparent p-0 border-0 placeholder:text-current placeholder:opacity-60" style={{color,font:"inherit",lineHeight:"inherit",overflowWrap:"break-word"}} placeholder="What made today yours?" value={note} onChange={e=>onEdit(e.target.value)} onBlur={onSave}/>}
    </div>
+   {d.updates?.map((entry,index)=><div key={index} className="pt-3 mt-3 border-t" style={{borderColor:color+"35"}}>
+     <span className="text-xs font-medium opacity-75">{entry.time}</span>
+     <p className="whitespace-pre-wrap break-words text-lg leading-relaxed">{entry.text}</p>
+   </div>)}
    {d.signature && <p style={{fontFamily:"cursive"}} className="text-right text-xl break-words">— {d.signature}</p>}
    <div className="flex justify-between items-center flex-wrap text-xs gap-2 mt-2">
     <span>{[d.weather||weather,d.place].filter(Boolean).join(" · ")}</span>
@@ -205,7 +209,8 @@ export default function Postcard({template,note="",image,mood,weather,date,onEdi
 }
 
 type Day={mood:string;template:string;note:string;image:string|null};
-export function Studio({value,update,date,shared,saveDay}:{saveDay:()=>void;value:Day;update:(patch:Partial<Day>,save?:boolean)=>void;date:string;shared:boolean}){
+type LinkedNote={id:string;title:string};
+export function Studio({value,update,date,shared,saveDay,notes=[],openNote}:{notes?:LinkedNote[];openNote?:(id:string)=>void;saveDay:()=>void;value:Day;update:(patch:Partial<Day>,save?:boolean)=>void;date:string;shared:boolean}){
  const {mood,template,image}=value;
  const d=unpack(image);
  const change=(data:Extras,save=true)=>update({image:pack(data)},save);
@@ -235,8 +240,18 @@ export function Studio({value,update,date,shared,saveDay}:{saveDay:()=>void;valu
  const selected="bg-indigo-600 text-white border-indigo-600";
  const group=category||moods.find(m=>m.toLowerCase()===mood)||(mood==="angry"?"Energetic":"Peaceful");
  const [panel,open]=useState("");
+ const [addition,compose]=useState("");
+ const [editing,edit]=useState<number|null>(null);
+ const [query,search]=useState("");
+ const linked=d.noteIds||[];
+ const entries=d.updates||[];
+ const closeExtra=()=>{open("");compose("");edit(null);search("")};
+ const startExtra=(name:string,index:number|null=null)=>{
+  if(panel==="add"&&addition.trim()&&!confirm("Discard your unsaved update?"))return;
+  edit(index);compose(index===null?"":entries[index].text);search("");open(name);
+ };
  const [more,showMore]=useState(false);
- useBack(more||!!panel,()=>more?showMore(false):open(""),3);
+ useBack(more||!!panel,()=>more?showMore(false):startExtra(""),3);
  const extras=["Peaceful","Creative","Focused","Romantic","Energetic","Reflective"];
  const other=extras.find(label=>label.toLowerCase()===mood);
  const tones=["#3663b6","#64748b","#b45309","#c43746"];
@@ -261,14 +276,52 @@ export function Studio({value,update,date,shared,saveDay}:{saveDay:()=>void;valu
   </div>
   {more&&<div className="grid grid-cols-3 gap-1 rounded-xl border p-2">{extras.map(label=><button key={label} aria-pressed={label===other} className={"rounded-lg text-xs py-2 "+(other===label?selected:"hover:bg-indigo-500/10")} onClick={()=>{update({mood:label.toLowerCase()});showMore(false)}}><span className="flex flex-col items-center gap-1"><MoodSticker mood={label}/>{label}</span></button>)}</div>}
   <Postcard {...value} date={date} change={change} onEdit={note=>update({note},false)} onSave={()=>update({})}/>
+  <div className="flex gap-2 flex-wrap">
+   <button type="button" className="flex-1 rounded-xl bg-indigo-600 text-white px-3 py-2.5 font-medium" onClick={()=>startExtra("add")}>+ Add update</button>
+   <button type="button" className="flex-1 rounded-xl bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200 px-3 py-2.5 font-medium" onClick={()=>startExtra(panel==="notes"?"":"notes")}>Attach note</button>
+  </div>
+  {panel==="add"&&<section className="space-y-2">
+   <textarea autoFocus value={addition} onChange={e=>compose(e.target.value)} className={field+" w-full"} placeholder="What happened next?" rows={3}/>
+   <div className="flex justify-end gap-3">
+    <button onClick={closeExtra}>Cancel</button>
+    <button className={field+" "+selected+" disabled:opacity-50"} disabled={!addition.trim()} onClick={()=>{
+     const text=addition.trim();
+     const updates=editing===null?[...entries,{time:new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}),text}]:entries.map((item,i)=>i===editing?{...item,text}:item);
+     change({...d,updates});closeExtra();
+    }}>{editing===null?"Add to day":"Save update"}</button>
+   </div>
+  </section>}
+  {entries.length>0&&<details><summary className="cursor-pointer text-xs">Manage updates ({entries.length})</summary>
+   {entries.map((entry,i)=><div className="flex py-2 items-center gap-2" key={i}>
+    <span className="flex-1 truncate">{entry.time} · {entry.text}</span>
+    <button onClick={()=>startExtra("add",i)}>Edit</button>
+    <button className="text-red-500" onClick={()=>{if(confirm("Remove this update?")){change({...d,updates:entries.filter((_,j)=>j!==i)});closeExtra()}}}>Remove</button>
+   </div>)}
+  </details>}
+  {panel==="notes"&&<div className="space-y-2 rounded-xl border border-zinc-200 dark:border-zinc-700 p-3">
+    <input type="search" autoFocus placeholder="Find a saved note" className={field+" w-full"} value={query} onChange={e=>search(e.target.value)}/>
+    <p className="text-xs opacity-70">Only you can see attached notes. They stay private when you share.</p>
+    <div className="max-h-44 overflow-auto">
+    {notes.filter(n=>!linked.includes(n.id)&&(n.title||"Untitled").toLowerCase().includes(query.trim().toLowerCase())).map(n=>
+      <button key={n.id} className="block text-left truncate w-full py-2" onClick={()=>{change({...d,noteIds:[...linked,n.id]});closeExtra()}}>＋ {n.title||"Untitled"}</button>)}
+    {!notes.some(n=>!linked.includes(n.id)&&(n.title||"Untitled").toLowerCase().includes(query.trim().toLowerCase()))&&<p className="text-sm">No other matching notes.</p>}
+    </div>
+    <button onClick={closeExtra}>Close</button>
+  </div>}
+  {!!linked.length&&<div><p className="text-xs opacity-70">Attached notes · Private</p>
+   {linked.map(id=>{const n=notes.find(note=>note.id===id);return <div key={id} className="flex items-center gap-3 py-1">
+     <button disabled={!n} className="flex-1 truncate text-left font-medium text-indigo-500 py-2" onClick={()=>openNote?.(id)}>{n?n.title||"Untitled":"Note unavailable"}</button>
+     <button aria-label={"Detach "+(n?.title||"note")} onClick={()=>change({...d,noteIds:linked.filter(v=>v!==id)})}>Detach</button>
+   </div>})}
+  </div>}
   <div role="group" aria-label="Customize postcard" className="grid grid-cols-5 gap-0.5">
    {tools.map(([name,Icon])=><button type="button" key={name} aria-expanded={panel===name}
-    onClick={()=>open(panel===name?"":name)}
+    onClick={()=>startExtra(panel===name?"":name)}
     className={"flex flex-col gap-1 items-center py-2 rounded-lg text-[11px] font-medium "+(panel===name?"bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200":"hover:bg-black/5 dark:hover:bg-white/10")}>
      <Icon size={19} strokeWidth={1.7}/>{name}
    </button>)}
   </div>
-  {!!d.photos.length&&panel!=="Photos"&&<button type="button" className="text-indigo-600 dark:text-indigo-300 font-medium" onClick={()=>open("Photos")}>Edit photos · {d.photos.length}/8</button>}
+  {!!d.photos.length&&panel!=="Photos"&&<button type="button" className="text-indigo-600 dark:text-indigo-300 font-medium" onClick={()=>startExtra("Photos")}>Edit photos · {d.photos.length}/8</button>}
   {panel==="Photos" && <>
   <div className="flex gap-2 flex-wrap">
    {(["Camera","Photo library","Files"] as const).map((label,i)=>{
