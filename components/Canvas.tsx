@@ -1,5 +1,5 @@
 "use client";
-import Discussion from "./Discussion";
+import Discussion from "./NoteCallPanel";
 import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Path, Shape, Stage, Arrow, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
