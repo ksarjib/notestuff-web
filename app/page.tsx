@@ -3,7 +3,7 @@
 import {useBack,dismissLayer,useBrowserBack} from "../lib/useBack";
 import Discussion from "@/components/Discussion";
 import { decode } from "@/lib/thread";
-import {unpack,currentMedia,historyOf,archiveDay,type Version} from "@/lib/day";
+import {unpack,publicMedia,hasPublicContent,currentMedia,historyOf,archiveDay,type Version} from "@/lib/day";
 import PostSearch from "@/components/PostSearch";
 import {matches,initialFilter,localDay} from "@/lib/postSearch";
 import Postcard, {Studio} from "@/components/Postcard";
@@ -38,8 +38,8 @@ export default function Home() {
   const [categoryFilter,chooseCategory]=useState<Category|null>(null);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [notesLoading, setNotesLoading] = useState(false);
-  const [view, setView] = useState<"canvas" | "notes">("canvas");
-  const [space, setSpace] = useState<Space>("notes");
+  const [view, setView] = useState<"canvas" | "notes">("notes");
+  const [space, setSpace] = useState<Space>("myday");
   const [currentNoteId, setCurrentNoteId] = useState<string | null>(null);
   const [saveTitle, setSaveTitle] = useState("Untitled Note");
   const leave = useRef<(() => Promise<boolean>) | null>(null);
@@ -95,7 +95,19 @@ export default function Home() {
   const [dayDate,setDayDate]=useState("");
   const [dayStatus,dayMessage]=useState("");
   const dayRevision=useRef(0);
-  const [displayDate, setDisplayDate] = useState("");
+  const [today,setToday]=useState("");
+  const [hasDraft,draftFound]=useState(false);
+  useEffect(()=>{
+    if(!userId)return;
+    const refresh=()=>{
+      setToday(localDay());
+      try{draftFound(!!localStorage.getItem("notestuff:draft:new:"+userId))}catch{draftFound(false)}
+    };
+    refresh();
+    const timer=setInterval(refresh,30000);
+    window.addEventListener("focus",refresh);
+    return ()=>{clearInterval(timer);window.removeEventListener("focus",refresh)};
+  },[space,view,userId]);
   const [story, setStory] = useState("");
   const [storyLoading, setStoryLoading] = useState(false);
 
@@ -170,7 +182,6 @@ export default function Home() {
 
   useEffect(() => {
     if (isLoggedIn && userId) {
-      setDisplayDate(new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }));
       loadSocialFeed();
       loadNotesList();
     }
@@ -216,16 +227,12 @@ export default function Home() {
     setResolved(true);
     const params = new URLSearchParams(window.location.search);
     const noteId = params.get("note");
-    const remembered = !noteId ? localStorage.getItem(`notestuff:note:${userId}`) : null;
-    const openId = noteId || (remembered ? JSON.parse(remembered).id : null);
-    if (!openId&&!localStorage.getItem("notestuff:draft:new:"+userId))setView("notes");
+    const openId=noteId;
     if (openId) {
       setCurrentNoteId(openId);
       setView("canvas");
       setSpace("notes");
-      if (remembered && !noteId) {
-        try { setSaveTitle(JSON.parse(remembered).title || "Untitled Note"); } catch {}
-      }
+
       supabase.from("notes").select("title").eq("id", openId).maybeSingle().then(({ data }) => {
         if (data?.title) setSaveTitle(data.title);
       });
@@ -256,7 +263,7 @@ export default function Home() {
     setNotesLoading(false);
   };
 
-  const getToday = () => new Date().toISOString().slice(0, 10);
+  const getToday = () => localDay();
 
   const loadMyDayHistory = async () => {
     if (!userId) return;
@@ -312,6 +319,9 @@ export default function Home() {
         template:override?.template ?? postcardTemplate,
         shared_to_social:!!old?.shared_to_social, updated_at:new Date().toISOString(),
       };
+      if(override?.shared===true&&!hasPublicContent(payload.note,payload.image_url)){
+        throw new Error("Add a message, update, photo or other visible content before sharing.");
+      }
       const archived=archiveDay(old,payload);
       const stored={...payload,image_url:archived};
       const mutation=old?supabase.from("my_day_posts").update(stored).eq("id",old.id):null;
@@ -329,13 +339,12 @@ export default function Home() {
         const ids = previous.data.map(p=>p.id);
         // Adopt a pre-fix share if the first insert happened before My Day returned its ID.
         const legacy = await supabase.from("social_posts").select("id").eq("user_id",userId)
-          .eq("type","myday").is("source_id",null).gte("created_at",date+"T00:00:00Z")
-          .lt("created_at",new Date(Date.parse(date)+86400000).toISOString()).order("created_at",{ascending:false});
+          .eq("type","myday").is("source_id",null).eq("content->>date",date).order("created_at",{ascending:false});
         if (legacy.error) throw legacy.error;
         ids.push(...legacy.data.map(row=>row.id));
         if (shared) {
           const post = {user_id:userId,source_id:source,type:"myday",title:"My Day",
-            content:{note:payload.note,mood:payload.mood,template:payload.template,author:displayName,day:currentMedia(payload.image_url),date},
+            content:{note:payload.note,mood:payload.mood,template:payload.template,author:displayName,day:publicMedia(payload.image_url),date},
             image_url:unpack(payload.image_url).photos[0]||null};
           const result = await (ids.length ? supabase.from("social_posts").update(post).eq("id",ids[0])
             : supabase.from("social_posts").insert(post)).select("id").single();
@@ -355,7 +364,8 @@ export default function Home() {
       if(explicit)notify(Date.now());
       void loadMyDayHistory();
     };
-    dayQueue.current = dayQueue.current.then(work).catch(e=>dayMessage("Save failed · "+e.message));
+    dayQueue.current = dayQueue.current.then(()=>navigator.locks?.request
+      ?navigator.locks.request("notestuff:day:"+userId+":"+date,work):work()).catch(e=>dayMessage("Save failed · "+e.message));
     return dayQueue.current;
   };
   const publish = async (shared: boolean) => {
@@ -547,8 +557,8 @@ export default function Home() {
     setConfirmPassword("");
     setNotes([]);chooseCategory(null);
     setCurrentNoteId(null);
-    setView("canvas");
-    setSpace("notes");
+    setView("notes");
+    setSpace("myday");
   };
 
   const library=useRef<Record<string,{path:string;query:string;az:boolean;scroll:number}>>({});
@@ -601,8 +611,11 @@ export default function Home() {
       if(leave.current&&!(await leave.current()))return;
       const prev=trail.current.pop();
       if(!prev){
-        if(space==="notes"&&view==="notes"&&!categoryFilter)return;
-        restoring.current=true;setSpace("notes");setView("notes");chooseCategory(null);void loadNotesList();return;
+        if(space==="myday"&&dayDate===getToday())return;
+        restoring.current=true;
+        if(space==="myday")void loadMyDay();
+        else {jumpDate.current=getToday();setSpace("myday")}
+        return;
       }
       restoring.current=true;
       if(prev.space==="myday"){
@@ -729,13 +742,13 @@ export default function Home() {
     browse={kind=>go(()=>{chooseCategory(kind);setSpace("notes");setMenuOpen(false);setView("notes");void loadNotesList()})}
     open={note=>go(()=>openLibraryNote(note))}/>;
   const spaces = [
-    { id: "notes" as Space, label: "My Notes", icon: FolderOpen },
     { id: "myday" as Space, label: "My Day", icon: Sun },
     { id: "social" as Space, label: "Social", icon: Users },
+    { id: "notes" as Space, label: "My Notes", icon: FolderOpen },
   ];
 
   return (
-    <div className="flex h-[100dvh] bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+    <div className="flex h-[100dvh] overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex w-64 flex-col border-r border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shrink-0">
         <div className="flex items-center gap-2 px-5 py-4 border-b">
@@ -778,9 +791,9 @@ export default function Home() {
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-h-0 min-w-0">
         {/* Top bar */}
-        <header className="flex items-center justify-between px-4 py-3 border-b bg-white dark:bg-zinc-900 shrink-0">
+        <header className="flex items-center justify-between px-2 py-2 md:px-4 md:py-3 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button onClick={() => setMenuOpen(true)} className="md:hidden p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800">
               <Menu size={20} />
@@ -809,7 +822,7 @@ export default function Home() {
                 </h1>
               )}
               {space === "notes" && view === "canvas" && (
-                <p className="text-xs text-zinc-500">Click the name to rename</p>
+                <p className="hidden md:block text-xs text-zinc-500">Click the name to rename</p>
               )}
             </div>
           </div>
@@ -849,6 +862,7 @@ export default function Home() {
 
         {/* Content area */}
         <main ref={main} onScrollCapture={e=>{if(e.target===main.current?.firstElementChild)offsets.current[keyOf(route)]=(e.target as HTMLElement).scrollTop}} className="flex-1 min-h-0 overflow-hidden relative">
+          {space==="notes"&&view==="notes"&&hasDraft&&<button className="absolute z-30 bottom-4 right-4 bg-indigo-600 rounded-full px-4 py-2 text-white shadow" onClick={()=>{setCurrentNoteId(null);setSaveTitle("Untitled Note");resetEditor(v=>v+1);setView("canvas")}}>Resume draft</button>}
           {creatingFolder!==null && <TemplatePicker close={()=>pickTemplate(null)} create={handleNewNote}/>}
           {space === "notes" && view === "notes" && (
             <Notebook remove={deleteNote} library={libraryState} key={categoryFilter||"home"} kind={categoryFilter} choose={chooseCategory} clear={()=>chooseCategory(null)} notes={notes} loading={notesLoading} tag={addTagToNote}
@@ -874,14 +888,17 @@ export default function Home() {
                 <div className="mb-3">
                   <div ref={dayTop} className="flex items-center justify-between">
                     <h2 className="text-xl font-bold tracking-tight">My Day</h2>
-                    {dayReady&&<span className="text-xs text-zinc-500">{dayDate===getToday()?displayDate:dayDate}</span>}
+                    {dayReady&&<span className="text-xs text-zinc-500">{dayDate===today?"Today · ":""}{dayDate}</span>}
                   </div>
-                  {dayReady&&dayDate!==getToday()&&<button className="text-sm text-indigo-500 mt-2" onClick={()=>void loadMyDay()}>Back to today</button>}
+                  {dayReady&&dayDate!==today&&<button className="text-sm text-indigo-500 mt-2" onClick={()=>void loadMyDay()}>Back to today</button>}
                 </div>
 
                   <div className="text-xs mb-2" role="status">{dayStatus}</div>
                   {snack>0 && <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] rounded-full shadow-xl bg-zinc-950 text-white text-sm py-3 px-5 whitespace-nowrap"><span className="text-emerald-300 mr-2">✓</span>Day saved</div>}
-                  {clearing?<p>Clearing day…</p>:dayReady?<Studio key={dayDate} saveDay={()=>void saveMyDay({},true)} date={dayDate} shared={shareToSocial}
+                  {clearing?<p>Clearing day…</p>:dayReady?<Studio notes={notes} openNote={id=>{
+                    const note=notes.find(n=>n.id===id);
+                    if(note)void go(()=>openLibraryNote(note));
+                  }} key={dayDate} saveDay={()=>void saveMyDay({},true)} date={dayDate} shared={shareToSocial}
                     value={{mood,note:dayNote,image:dayImage,template:postcardTemplate}}
                     update={(patch,save=true)=>{
                       if(patch.mood!==undefined)setMood(patch.mood);
@@ -1055,7 +1072,7 @@ export default function Home() {
         </main>
 
         {/* Mobile Bottom Navigation */}
-        <nav className="md:hidden flex items-center justify-around border-t bg-white dark:bg-zinc-900 py-2 shrink-0">
+        <nav className="md:hidden flex items-center justify-around border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] shrink-0">
           {spaces.map((s) => {
             const Icon = s.icon;
             const active = space === s.id;
@@ -1092,7 +1109,7 @@ export default function Home() {
           <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-semibold mb-2">Share to Social?</h3>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-5">
-              Your current post will be visible to others on Social, including your photos, signature and any location you added. Previous versions stay private. Continue?
+              Your current post will be visible to others on Social, including your photos, signature and any location you added. Attached notes and previous versions stay private. Continue?
             </p>
             <div className="flex gap-2">
               <button
