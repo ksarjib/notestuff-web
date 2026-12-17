@@ -364,8 +364,11 @@ export default function Home() {
       if(explicit)notify(Date.now());
       void loadMyDayHistory();
     };
-    dayQueue.current = dayQueue.current.then(()=>typeof navigator.locks?.request === 'function'
-      ?navigator.locks.request("notestuff:day:"+userId+":"+date,work):work()).catch(e=>dayMessage("Save failed · "+e.message));
+    dayQueue.current = dayQueue.current.then(async ():Promise<void>=>{
+      if(typeof navigator.locks?.request==="function"){
+        await navigator.locks.request("notestuff:day:"+userId+":"+date,async()=>{await work()});
+      }else await work();
+    }).catch(e=>dayMessage("Save failed · "+e.message));
     return dayQueue.current;
   };
   const publish = async (shared: boolean) => {
