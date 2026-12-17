@@ -15,6 +15,7 @@ import type {Category,Summary} from "@/lib/noteKinds";
 import Notebook from "@/components/Notebook";
 import { useState, useEffect, useRef } from "react";
 import Profile,{Avatar} from "@/components/Profile";
+import {MoodHistory,MoodInbox,useMoodInbox} from "@/components/MoodActivity";
 import Friends,{UsernameHint,checkHandle,normalize} from "@/components/Friends";
 import Canvas from "@/components/Canvas";
 import { Menu, X, LogOut, Download, Trash2, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
@@ -72,6 +73,8 @@ export default function Home() {
   const [mood, setMood] = useState("neutral");
   const [dayNote, setDayNote] = useState("");
   const [syncError,setSyncError]=useState("");
+  const inbox=useMoodInbox(userId,space==="social");
+  const [moodRevision,refreshMood]=useState(0);
   const [shareToSocial, setShareToSocial] = useState(false);
   const [settings, showSettings] = useState(false);
   const [profileSavedAt,setProfileSavedAt]=useState(0);
@@ -268,7 +271,7 @@ export default function Home() {
     const onShareCanvas = async (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (!userId || !detail?.image) return;
-      if (!confirm("Share this canvas snapshot to Social?")) return;
+      if (!confirm("Share this canvas snapshot with your friends?")) return;
       const {error} = await supabase.from("social_posts").insert({
         user_id: userId,
         type: "canvas",
@@ -400,6 +403,7 @@ export default function Home() {
       if (saved.error) throw saved.error;
       const source = saved.data.id;
       setVersions(historyOf(archived));
+      if(old?.mood!==payload.mood)refreshMood(n=>n+1);
       const automatic = override?.shared===undefined && payload.shared_to_social && shareToSocial;
       const shared = automatic ? hasPublicContent(payload.note,payload.image_url) : override?.shared;
       if(override?.shared===undefined && !payload.shared_to_social){
@@ -769,7 +773,7 @@ export default function Home() {
   };
   const [clearing,setClearing]=useState(false);
   const clearDay=async()=>{
-    if(!userId||!dayReady||clearing||!confirm("Clear "+dayDate+"? This permanently removes that day, all its versions, photos and its Social post including comments and reactions. Other days are unaffected."))return;
+    if(!userId||!dayReady||clearing||!confirm("Clear "+dayDate+"? This permanently removes that day, its mood history, versions, photos and its Social post including comments and reactions. Other days are unaffected."))return;
     setClearing(true);
     try{
       await dayQueue.current;
@@ -894,7 +898,7 @@ export default function Home() {
                 className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition ${active ? "bg-indigo-600 text-white" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}
               >
                 <Icon size={18} />
-                {s.label}
+                <span>{s.label}{s.id==="social"&&inbox.unread>0&&<span aria-label={inbox.unread+" unread mood updates"} className="ml-1 inline-block rounded-full bg-indigo-600 text-white px-1.5 text-[11px]">{inbox.unread}</span>}</span>
               </button>
             );
           })}
@@ -964,7 +968,7 @@ export default function Home() {
             const Icon = s.icon;
                   return (
                     <button key={s.id} onClick={() => go(() => { setSpace(s.id); setMenuOpen(false);  })} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-left">
-                      <Icon size={18} /> {s.label}
+                      <Icon size={18} /> <span>{s.label}{s.id==="social"&&inbox.unread>0&&<span aria-label={inbox.unread+" unread mood updates"} className="ml-1 inline-block rounded-full bg-indigo-600 text-white px-1.5 text-[11px]">{inbox.unread}</span>}</span>
                     </button>
                   );
                 })}
@@ -1012,8 +1016,9 @@ export default function Home() {
                 </div>
 
                   <div className="text-xs mb-2" role="status">{dayStatus}</div>
+                  {dayReady&&userId&&<MoodHistory key={userId+dayDate} me={userId} date={dayDate} revision={moodRevision}/>}
                   {dayReady&&shareToSocial&&<div className="text-xs mb-2">
-                    Sharing is on · Saving updates Social. Attached notes stay private.
+                    Friends can see this day and receive mood updates. Attached notes stay private.
                   </div>}
                   {snack>0 && <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[80] rounded-full shadow-xl bg-zinc-950 text-white text-sm py-3 px-5 whitespace-nowrap"><span className="text-emerald-300 mr-2">✓</span>Day saved</div>}
                   {clearing?<p>Clearing day…</p>:dayReady?<Studio notes={notes} openNote={id=>{
@@ -1052,7 +1057,7 @@ export default function Home() {
                 <div className="text-xs mt-2 mb-4 leading-5 text-slate-500 dark:text-zinc-400">
                  {shareToSocial?<><p className="text-amber-700 dark:text-amber-300">Saved edits and restored versions update this post automatically. Turn sharing off before making private edits.</p>
                  <button className="font-semibold text-indigo-500 py-2" disabled={publishing||!dayReady} onClick={()=>setShowShareConfirm(true)}>Sync now</button></>:
-                 "Private by default. Sharing makes your post, photos and location visible to others on Social."}
+                 "Private by default. Sharing makes your post, photos and location visible to your accepted friends on Social."}
                 </div>
                 {dayReady&&<button className="text-sm text-red-600 dark:text-red-400 mb-4 py-2" disabled={clearing||publishing} onClick={clearDay}>Clear My Day</button>}
                 {dayReady&&<details className="py-3 border-y border-slate-200 dark:border-zinc-700">
@@ -1129,10 +1134,11 @@ export default function Home() {
             <div ref={feedBox} className="h-full overflow-auto p-4 md:p-6">
               <div className="max-w-lg mx-auto">
                 <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-xl font-bold">Social feed</h2>
+                  <h2 className="text-xl font-bold">Friends feed</h2>
                   <button title="Create a My Day postcard" onClick={()=>setSpace("myday")} className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800"><Plus size={20} /></button>
                 </div>
-                {friendsReady&&userId&&<Friends key={userId} me={userId}/>}
+                {friendsReady&&userId&&<Friends key={userId} me={userId} changed={()=>{setSocialPosts([]);void loadSocialFeed();inbox.retry()}}/>}
+                {userId&&<MoodInbox inbox={inbox}/>}
                 <PostSearch filter={feedFilter} change={f=>{filterFeed(f);limitFeed(50)}}/>
 
                 <button className="text-sm text-indigo-500 mb-3" onClick={loadSocialFeed}>Refresh feed</button>
@@ -1204,7 +1210,7 @@ export default function Home() {
                 className={`flex flex-col items-center gap-0.5 px-4 py-1 text-xs ${active ? "text-indigo-600" : "text-zinc-500"}`}
               >
                 <Icon size={22} />
-                {s.label}
+                <span>{s.label}{s.id==="social"&&inbox.unread>0&&<span aria-label={inbox.unread+" unread mood updates"} className="ml-1 inline-block rounded-full bg-indigo-600 text-white px-1.5 text-[11px]">{inbox.unread}</span>}</span>
               </button>
             );
           })}
@@ -1224,7 +1230,7 @@ export default function Home() {
           <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 w-full max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-semibold mb-2">Share to Social?</h3>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 mb-5">
-              Your current post and future saved edits, including restored versions, will be visible to others on Social, including your photos, signature and any location you added. Attached notes and previous versions stay private. Continue?
+              Your current post and future saved edits, including restored versions, will be visible to your accepted friends on Social, including your photos, signature and any location you added. Friends receive a notification when you share or change your mood. Attached notes and previous versions stay private. Continue?
             </p>
             <div className="flex gap-2">
               <button
