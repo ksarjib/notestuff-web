@@ -42,3 +42,24 @@ test("legacy photo can be restored",()=>{
  const raw=archiveDay({...v,image_url:"https://old"},day("new",[]));
  assert.deepEqual(unpack(historyOf(raw)[0].image_url).photos,["https://old"]);
 });
+
+import {publicMedia,hasPublicContent} from "../lib/day.ts";
+import {localDay} from "../lib/postSearch.ts";
+test("Chicago evening stays on the same day until local midnight",()=>{
+ const before=process.env.TZ;
+ try{
+  process.env.TZ="America/Chicago";
+  for(const stamp of ["2026-12-16T21:53Z","2026-12-17T00:36Z"])assert.equal(localDay(new Date(stamp)),"2026-12-16");
+  assert.equal(localDay(new Date("2026-12-17T06:00Z")),"2026-12-17");
+ }finally{if(before===undefined)delete process.env.TZ;else process.env.TZ=before}
+});
+test("private attachments survive history but never enter shared updates",()=>{
+ const privateDay={...emptyDay(),noteIds:["private-id"]};
+ assert.equal(hasPublicContent(" ",pack(privateDay)),false);
+ const updates=[{time:"18:36",text:"Evening"}];
+ const raw=archiveDay({note:"earlier",image_url:pack(privateDay)},{note:"",image_url:pack({...privateDay,updates})});
+ assert.deepEqual(unpack(historyOf(raw)[0].image_url).noteIds,privateDay.noteIds);
+ assert.equal(hasPublicContent("",raw),true);
+ assert.deepEqual(unpack(publicMedia(raw)).updates,updates);
+ assert.doesNotMatch(publicMedia(raw),/private-id|earlier/);
+});
