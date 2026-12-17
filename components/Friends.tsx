@@ -1,9 +1,10 @@
 "use client";
 import {useEffect,useState} from "react";
+import {Avatar} from "./Profile";
 import {Users,Search,ChevronDown} from "lucide-react";
 import {supabase} from "@/lib/supabase";
 
-type Person={id:string;username:string};
+type Person={id:string;username:string;avatar:string|null;bio:string};
 type Link={sender:string;recipient:string;accepted:boolean;from_user:Person;to_user:Person};
 export const normalize=(s:string)=>s.trim().toLowerCase();
 export async function checkHandle(raw:string){
@@ -45,7 +46,7 @@ export default function Friends({me}:{me:string}){
    async function load(){
      const [profile,edges]=await Promise.all([
        supabase.from("ns_handles").select("username").eq("id",me).single(),
-       supabase.from("ns_friends").select("sender,recipient,accepted,from_user:ns_handles!sender(id,username),to_user:ns_handles!recipient(id,username)").or("sender.eq."+me+",recipient.eq."+me)
+       supabase.from("ns_friends").select("sender,recipient,accepted,from_user:ns_handles!sender(id,username,bio,avatar),to_user:ns_handles!recipient(id,username,bio,avatar)").or("sender.eq."+me+",recipient.eq."+me)
      ]);
      if(!current)return;
      failed(!!profile.error||!!edges.error);
@@ -65,7 +66,7 @@ export default function Friends({me}:{me:string}){
    wait(true);
    const timer=setTimeout(async()=>{
      const prefix=term.replace(/[\\_%]/g,c=>"\\"+c);
-     const {data,error}=await supabase.from("ns_handles").select("id,username").neq("id",me)
+     const {data,error}=await supabase.from("ns_handles").select("id,username,bio,avatar").neq("id",me)
        .like("username",prefix+"%").order("username").limit(20);
      if(current){show(data||[]);setSearchError(!!error);wait(false)}
    },250);
@@ -91,8 +92,8 @@ export default function Friends({me}:{me:string}){
    const edge=links.find(e=>other(e).id===p.id);
    const button=(label:string,remove=false)=><button disabled={busy||offline} className={"shrink-0 rounded-xl px-3 py-2.5 text-sm font-medium disabled:opacity-50 "+(remove?"text-zinc-600 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800":"text-white bg-indigo-600")} onClick={()=>void act(p,edge,remove)}>{label}</button>;
    return <li key={p.id} className="flex items-center gap-2 py-2">
-     <span className="grid place-items-center size-9 shrink-0 rounded-full bg-indigo-100 text-indigo-800 font-semibold">{p.username[0].toUpperCase()}</span>
-     <span className="flex-1 min-w-0 break-all text-sm">@{p.username}</span>
+     <Avatar name={p.username} src={p.avatar} size="size-9"/>
+     <span className="flex-1 min-w-0 break-all text-sm">@{p.username}{p.bio&&<span className="block break-words text-xs text-zinc-500 dark:text-zinc-400">{p.bio}</span>}</span>
      {!edge?button("Add friend"):edge.accepted?button("Unfriend",true):edge.sender===me?button("Cancel",true):<>{button("Accept")}{button("Decline",true)}</>}
    </li>
  }
