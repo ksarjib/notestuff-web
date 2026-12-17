@@ -66,6 +66,43 @@ export default function Home() {
   const [postcardTemplate, setPostcardTemplate] = useState<string>("cool");
   const [dayImage, setDayImage] = useState<string | null>(null);
   const [socialPosts, setSocialPosts] = useState<any[]>([]);
+  const feedBox=useRef<HTMLDivElement>(null);
+  const [audiblePost,setAudiblePost]=useState<string|null>(null);
+  useEffect(()=>{
+    const box=feedBox.current;
+    if(space!=="social"||!box){setAudiblePost(null);return}
+    let frame=0;
+    const measure=()=>{
+      frame=0;
+      const bounds=box.getBoundingClientRect();
+      let best=0,selected:string|null=null;
+      if(!document.hidden){
+        for(const node of box.querySelectorAll<HTMLElement>("[data-feed-post]")){
+          const rect=node.getBoundingClientRect();
+          const visible=Math.min(rect.bottom,bounds.bottom)-Math.max(rect.top,bounds.top);
+          if(visible>best && visible>=Math.min(rect.height,bounds.height)*0.35){
+            best=visible;
+            selected=node.dataset.feedPost??null;
+          }
+        }
+      }
+      setAudiblePost(selected);
+    };
+    const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure)};
+    const visibility=()=>{if(document.hidden)setAudiblePost(null);else schedule()};
+    const observer=new ResizeObserver(schedule);
+    observer.observe(box);
+    box.querySelectorAll("[data-feed-post]").forEach(node=>observer.observe(node));
+    box.addEventListener("scroll",schedule,{passive:true});
+    document.addEventListener("visibilitychange",visibility);
+    schedule();
+    return ()=>{
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      box.removeEventListener("scroll",schedule);
+      document.removeEventListener("visibilitychange",visibility);
+    };
+  },[space,socialPosts]);
   const [socialLoading, setSocialLoading] = useState(false);
   const [openComments, setOpenComments] = useState<string | null>(null);
   const [likedPosts, setLikedPosts] = useState<Set<string>>(new Set());
@@ -1035,7 +1072,7 @@ export default function Home() {
           )}
 
           {space === "social" && (
-            <div className="h-full overflow-auto p-4 md:p-6">
+            <div ref={feedBox} className="h-full overflow-auto p-4 md:p-6">
               <div className="max-w-lg mx-auto">
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-xl font-bold">Friends Feed</h2>
@@ -1056,7 +1093,7 @@ export default function Home() {
                     const name = post.user_id === userId ? displayName || "You" : post.content?.author || "Member";
                     const time = new Date(post.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
                     return (
-                      <div key={post.id} className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
+                      <div key={post.id} data-feed-post={post.id} className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
                         <div className="flex items-center gap-3 mb-3">
                           <div className="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-indigo-600 font-medium">
                             {name[0]?.toUpperCase()}
@@ -1068,7 +1105,7 @@ export default function Home() {
                         </div>
                         {post.type === "myday" ? (
                           <div className="-mx-4">
-                            <Postcard template={post.content?.template} note={post.content?.note}
+                            <Postcard active={audiblePost===post.id} template={post.content?.template} note={post.content?.note}
                               mood={post.content?.mood} date={post.content?.date} weather={post.content?.weather} image={post.content?.day||post.image_url}/>
                             {post.user_id===userId&&<button className="mx-4 text-sm font-medium text-indigo-500" onClick={()=>{jumpDate.current=post.content?.date||post.created_at.slice(0,10);setSpace("myday")}}>Edit day & photos</button>}
                           </div>
