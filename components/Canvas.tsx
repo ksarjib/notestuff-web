@@ -1,7 +1,7 @@
 "use client";
 import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Shape, Stage, Arrow, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
+import { Path, Shape, Stage, Arrow, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
 import {autoTag} from "../lib/noteKinds";
 import {useBack} from "../lib/useBack";
 import Konva from "konva";
@@ -10,13 +10,39 @@ import useImage from "use-image";
 import { supabase } from "@/lib/supabase";
 import { useCanvasSync } from "@/lib/useCanvasSync";
 import { useNoteChat } from "@/lib/useNoteChat";
-import { Undo2, Redo2, PaintBucket, Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Eraser, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
+import { SaveAll, Undo2, Redo2, PaintBucket, Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Eraser, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
 
-type Tool = "bucket" | "arrow" | "doubleArrow" | "curve" | "eraser" | "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
+const diagrams={
+  Cylinder:"M4 5C4 1 20 1 20 5V19C20 23 4 23 4 19ZM4 5C4 9 20 9 20 5",
+  Database:"M3 5C3 1 21 1 21 5V19C21 23 3 23 3 19ZM3 5C3 9 21 9 21 5M3 12C3 16 21 16 21 12",
+  Decision:"M12 1L23 12L12 23L1 12Z",
+  Terminator:"M8 5H16A7 7 0 0 1 16 19H8A7 7 0 0 1 8 5Z",
+  "Input / output":"M6 5H23L18 19H1Z",
+  Subprocess:"M2 4H22V20H2ZM6 4V20M18 4V20",
+  Document:"M3 3H21V19C14 14 10 24 3 19Z",
+  Preparation:"M6 4H18L23 12L18 20H6L1 12Z",
+  Delay:"M3 4H13A8 8 0 0 1 13 20H3Z",
+  "Manual input":"M2 8L22 3V20H2Z",
+  "Off-page connector":"M4 2H20V15L12 22L4 15Z",
+  Cloud:"M6 19C0 19 0 10 5 10C5 2 16 1 18 9C25 9 25 19 18 19Z",
+  Server:"M2 3H22V11H2ZM2 13H22V21H2ZM5 7H7M5 17H7M11 7H18M11 17H18",
+  Queue:"M1 6H23V18H1ZM6 6V18M12 6V18M18 6V18",
+  Browser:"M2 3H22V21H2ZM2 8H22M5 5H7",
+  Mobile:"M6 1H18V23H6ZM10 20H14",
+  Service:"M2 6L12 1L22 6V18L12 23L2 18ZM2 6L12 11L22 6M12 11V23",
+  Network:"M9 1H15V7H9ZM2 17H8V23H2ZM16 17H22V23H16ZM12 7V12M5 17V12H19V17",
+  User:"M7 6A5 5 0 1 0 17 6A5 5 0 1 0 7 6ZM3 22C3 10 21 10 21 22Z",
+  Gateway:"M12 1L23 12L12 23L1 12ZM7 12H17M12 7V17",
+  Message:"M2 5H22V19H2ZM2 5L12 13L22 5",
+  Callout:"M2 3H22V17H12L6 22V17H2Z"
+};
+type Diagram=keyof typeof diagrams;
+type Tool = Diagram | "bucket" | "arrow" | "doubleArrow" | "curve" | "eraser" | "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
 
 import {total, type Cell as TableCell, type Seed} from "../lib/templates";
 
 const shapePaths:Partial<Record<Tool,string>>={
+  ...diagrams,
   rect:"M3 5H21V19H3Z",circle:"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0",
   oval:"M2 12a10 7 0 1 0 20 0a10 7 0 1 0 -20 0",triangle:"M12 3L22 20H2Z",
   line:"M4 20L20 4",arrow:"M3 12H21M15 6L21 12L15 18",
@@ -47,7 +73,7 @@ function enclosedRuns(pixels:Uint8ClampedArray,w:number,h:number,x:number,y:numb
 }
 
 type CanvasObject =
-  | { id: string; type: "rect"; x: number; y: number; width: number; height: number; spans?:number[]; fill: string }
+  | { id: string; type: "rect"; x: number; y: number; width: number; height: number; diagram?:Diagram; spans?:number[]; fill: string }
   | { id: string; type: "circle"; x: number; y: number; radius: number; fill: string }
   | { id: string; type: "oval"; x: number; y: number; radiusX: number; radiusY: number; fill: string }
   | { id: string; type: "triangle"; x: number; y: number; radius: number; fill: string }
@@ -195,7 +221,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const [editingCell, setEditingCell] = useState<{ tableId: string; row: number; col: number } | null>(null);
 
   // Table resize drag state
-  const [showSaveModal, setShowSaveModal] = useState(false);
+
   const [showSuccess, setShowSuccess] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [inviteStatus, setInviteStatus] = useState("");
@@ -336,6 +362,33 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId, editingTextId, editingCell, historyIndex, history, canEdit]);
 
+  function changeList(input:HTMLTextAreaElement,enter:boolean){
+    const {value,selectionStart:a,selectionEnd:b}=input;
+    const start=value.slice(0,a).lastIndexOf("\n")+1;
+    const end=value.indexOf("\n",a);
+    const line=value.slice(start,end<0?undefined:end);
+    let next:string,caret:number;
+    if(enter){
+      if(!line.startsWith("• "))return false;
+      if(line.trim()==="•"){
+        next=value.slice(0,start)+value.slice(start+line.length);
+        caret=start;
+      }else{
+        const at=Math.max(a,start+2);
+        next=value.slice(0,at)+"\n• "+value.slice(Math.max(at,b));caret=at+3;
+      }
+    }else{
+      const block=value.slice(start,b);
+      const remove=line.startsWith("• ");
+      const changed=block.split("\n").map(s=>remove?s.replace(/^• /,""):s.startsWith("• ")?s:"• "+s).join("\n");
+      if(remove&&b<start+2){next=value.slice(0,start)+value.slice(start+2);caret=start}
+      else{next=value.slice(0,start)+changed+value.slice(b);caret=start+changed.length}
+    }
+    flushSync(()=>setEditingValue(next));
+    input.focus({preventScroll:true});input.setSelectionRange(caret,caret);
+    return true;
+  }
+
   const startTextEdit = (id: string, text: string, x: number, y: number, fontSize = 18, field: "title"|"body" = "title") => {
     if (!canEdit) return;
     stickyField.current = field;
@@ -347,6 +400,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
       setEditPos({x,y,fontSize});
     });
     textEditRef.current?.focus({preventScroll:true});
+    textEditRef.current?.setSelectionRange(value.length,value.length);
 
   };
 
@@ -355,6 +409,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     const draft = pendingText.current;
     pendingText.current = null;
     setEditingTextId(null);
+    if(tool==="bullet")setTool("select");
     if (!canEdit || !editedId) return;
     if (draft) {
       setTool("select");
@@ -536,7 +591,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     const stage=stageRef.current;
     if(!stage)return;
     if(target!==stage){
-      setObjects(prev=>prev.map(o=>o.id===target.id()&&
+      setObjects(prev=>prev.map(o=>o.id===(target.id()||target.getParent()?.id())&&
         (o.type==="rect"||o.type==="triangle"||o.type==="oval"||o.type==="circle")?{...o,fill:fillColor}:o));
       return;
     }
@@ -567,6 +622,20 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
       eraseAt(pos);
       return;
     }
+    if(tool==="bullet"){
+      const id=e.target.id()||e.target.getParent()?.id();
+      const obj=objects.find(o=>o.id===id);
+      if(obj?.type==="sticky"||obj?.type==="text"){
+        if(e.evt.cancelable)e.evt.preventDefault();
+        const sticky=obj.type==="sticky";
+        const raw=sticky?obj.body:obj.text;
+        const body=/^Add notes…$/.test(raw)?"":raw;
+        const value=body+(body&&!body.endsWith("\n")?"\n":"")+"• ";
+        startTextEdit(obj.id,value,obj.x+(sticky?10:0),obj.y+(sticky?36:0),sticky?14:obj.fontSize,"body");
+        return;
+      }
+      if(e.target!==stageRef.current||!free)return;
+    }
     if (tool === "text" || tool === "heading" || tool === "bullet") {
       if(e.evt.cancelable)e.evt.preventDefault();
       createTextAt(pos, tool);
@@ -577,7 +646,11 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
     const id = crypto.randomUUID();
 
-    if (tool === "rect") {
+    if(Object.hasOwn(diagrams,tool)){
+      const diagram=tool as Diagram;
+      setObjects(prev=>[...prev,{id,type:"rect",diagram,x:Math.max(0,pos.x-48),y:Math.max(0,pos.y-36),width:96,height:72,fill:fillColor}]);
+      setTool("select");
+    }else if(tool==="rect"){
       setObjects((prev) => [...prev, { id, type: "rect", x: pos.x - 45, y: pos.y - 30, width: 90, height: 60, fill: fillColor }]);
       setTool("select");
     } else if (tool === "circle") {
@@ -760,17 +833,12 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     return () => window.removeEventListener("click", close);
   }, []);
 
-  const openSaveModal = () => {
-    if (!userId) {
-      alert("Please log in to save your note.");
-      return;
-    }
-    // New note: save directly. Existing note: show update vs new options.
-    if (!currentNoteId) {
-      performSave(true);
-    } else {
-      setShowSaveModal(true);
-    }
+  const [savingNow,setSavingNow]=useState(false);
+  const quickSave=async(copy:boolean)=>{
+    if(savingNow)return;
+    setSavingNow(true);
+    try{await performSave(copy||!currentNoteId)}
+    finally{setSavingNow(false)}
   };
 
   const serializeCanvas = (objs: CanvasObject[]): CanvasObject[] => {
@@ -817,7 +885,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const performSave = async (asNew: boolean) => {
     if (uploads.length) { alert("Please wait for the image upload to finish."); return; }
     if (!userId) return;
-    setShowSaveModal(false);
+
     const clean = serializeCanvas(objectsRef.current.length ? objectsRef.current : objects);
     const payload = {
       title: title || "Untitled Note",
@@ -1064,7 +1132,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const context=tool==="select"?objects.find(o=>o.id===selectedId)?.type||"":tool;
   const ink=["brush","pencil","freehand","line","arrow","doubleArrow","curve"].includes(context);
   const stroke=ink||["text","heading","bullet"].includes(context);
-  const fill=["bucket","rect","circle","oval","triangle"].includes(context)||(tool==="select"&&context==="sticky");
+  const fill=Object.hasOwn(diagrams,context)||["bucket","rect","circle","oval","triangle"].includes(context)||(tool==="select"&&context==="sticky");
   const takeSnapshot = () => {
     const stage = stageRef.current;
     if(tasks){const link=document.createElement("a");link.download="checklist.png";link.href=taskImage(tasks);link.click();return}
@@ -1243,10 +1311,10 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     });
   };
 
-  useBack(!!decision||showInvite||showSaveModal||!!elementMenu||!!contextMenu||!!editingCell||!!editingTextId||showShapes||tool!=="select"||!!selectedId,()=>{
+  useBack(!!decision||showInvite||!!elementMenu||!!contextMenu||!!editingCell||!!editingTextId||showShapes||tool!=="select"||!!selectedId,()=>{
     if(decision){decision("stay");return}
     if(showInvite){setShowInvite(false);return}
-    if(showSaveModal){setShowSaveModal(false);return}
+
     if(elementMenu||contextMenu){setElementMenu(null);setContextMenu(null);return}
     if(editingCell||editingTextId){textEditRef.current?.blur();return}
     if(showShapes||tool!=="select"){setShowShapes(false);setTool("select");return}
@@ -1263,6 +1331,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     { id:"arrow",label:"Arrow →" },
     { id:"doubleArrow",label:"Double arrow ↔" },
     { id:"curve",label:"Curve ∿" },
+    ...Object.keys(diagrams).map(label=>({id:label as Diagram,label})),
   ];
 
   const selectedTable = objects.find((o) => o.id === selectedId && o.type === "table") as Extract<CanvasObject, { type: "table" }> | undefined;
@@ -1327,7 +1396,11 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
               key={id}
               disabled={!canEdit && id!=="select"}
               title={label}
+              onPointerDown={event=>{if(id==="bullet"&&textEditRef.current)event.preventDefault()}}
+              onMouseDown={event=>{if(id==="bullet"&&textEditRef.current)event.preventDefault()}}
               onClick={() => {
+                if(id==="bullet"&&textEditRef.current){changeList(textEditRef.current,false);return}
+
                 if(id==="sticky"){
                   const box=containerRef.current;
                   setShowShapes(false);
@@ -1349,12 +1422,12 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
           ))}
           <button aria-label="Undo" title="Undo" disabled={!canEdit || historyIndex<=0} onClick={undo} className="p-2 text-indigo-700 dark:text-indigo-300 disabled:text-zinc-500 dark:disabled:text-zinc-400"><Undo2 size={21} strokeWidth={2.4}/></button>
           <button aria-label="Redo" title="Redo" disabled={!canEdit || historyIndex>=history.length-1} onClick={redo} className="p-2 text-indigo-700 dark:text-indigo-300 disabled:text-zinc-500 dark:disabled:text-zinc-400"><Redo2 size={21} strokeWidth={2.4}/></button>
-          {["text","heading","bullet"].includes(tool) && <span className="self-center text-xs">Tap canvas to type</span>}
+          {["text","heading","bullet"].includes(tool) && <span className="self-center text-xs">{tool==="bullet"?"Tap a note or text":"Tap canvas to type"}</span>}
           {free&&<>          <div className="relative" >
             <button
               title="Shapes"
               onClick={() => {setTool("select"); setShowShapes(s => !s);}}
-              className={`p-2 rounded-lg transition ${["rect","circle","oval","triangle","line","arrow","curve","doubleArrow"].includes(tool) ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}
+              className={`p-2 rounded-lg transition ${Object.hasOwn(diagrams,tool)||["rect","circle","oval","triangle","line","arrow","curve","doubleArrow"].includes(tool) ? "bg-blue-600 text-white" : "bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"}`}
             >
               <Shapes size={18} />
             </button>
@@ -1439,9 +1512,10 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         </div>}
 
         <div className="row-start-1 col-start-2 flex items-center gap-1 pl-1 border-l border-zinc-200 dark:border-zinc-700 lg:ml-auto">
-          <button title="Save" onClick={openSaveModal} aria-label="Save note" className="p-2.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300">
+          <button title="Save" disabled={!canEdit||savingNow} onClick={()=>quickSave(false)} aria-label="Save note" className="p-2.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300">
             <Save size={18} />
           </button>
+          <button title="Save as new" aria-label="Save as new" disabled={savingNow||!!currentNoteId&&!authorized} onClick={()=>quickSave(true)} className="p-2.5 rounded-lg text-indigo-700 bg-indigo-50 dark:bg-indigo-950 dark:text-indigo-200"><SaveAll size={18}/></button>
           <button className="p-2 lg:hidden text-lg" aria-label="More note actions" aria-expanded={moreActions} onClick={()=>setMoreActions(!moreActions)}>•••</button>
         </div>
         <div className={(moreActions?"flex":"hidden")+" col-span-2 order-last overflow-x-auto [&>*]:shrink-0 gap-2 justify-around lg:flex"}>
@@ -1459,14 +1533,14 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             <Trash2 size={18} /><span className="text-xs lg:hidden">Clear</span>
           </button>
         </div>
+        {showShapes&&<div ref={shapesMenuRef} className="absolute z-40 top-full left-2 w-64 max-w-[95vw] max-h-[36dvh] overflow-auto grid grid-cols-6 gap-1 p-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-xl">
+        {shapeTools.map(s=><button key={s.id} aria-label={s.label} title={s.label} className="grid place-items-center h-9 rounded-lg bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 hover:bg-indigo-100" onClick={()=>selectShape(s.id)}>
+          <svg aria-hidden viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={shapePaths[s.id]}/></svg>
+        </button>)}
+        </div>}
       </div>
 
       {["line","arrow","doubleArrow","curve"].includes(tool)&&<p className="text-xs py-1 text-center">Drag to draw or tap for a standard size</p>}
-      {showShapes&&<div ref={shapesMenuRef} className="grid grid-cols-4 gap-2 p-2 border-b max-w-xs mx-auto w-full">
-        {shapeTools.map(s=><button key={s.id} aria-label={s.label} title={s.label} className="grid place-items-center py-3 rounded-xl bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 hover:bg-indigo-100" onClick={()=>selectShape(s.id)}>
-          <svg aria-hidden viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={shapePaths[s.id]}/></svg>
-        </button>)}
-      </div>}
 
       {showTableDropdown&&<div className="max-h-[42%] overflow-y-auto [&_input]:text-base [&_textarea]:text-base p-3 border-b bg-white dark:bg-zinc-900 shrink-0">
         <div className="max-w-sm mx-auto">
@@ -1550,6 +1624,9 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             {visible.map((obj) => {
               if(obj.type==="rect"&&(obj.spans||obj.id==="canvas-background"))return null;
               const common = { id: obj.id, dragDistance: 6, onTransformEnd: (e:Konva.KonvaEventObject<Event>)=>finishTransform(e.target), draggable: canEdit && tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id), onContextMenu: (e: any) => handleContextMenu(e, obj.id) };
+              if(obj.type==="rect"&&obj.diagram&&diagrams[obj.diagram])return <Group key={obj.id} {...common} x={obj.x} y={obj.y}>
+                <Path data={diagrams[obj.diagram]} scaleX={obj.width/24} scaleY={obj.height/24} fill={obj.fill} stroke="#1e293b" strokeWidth={1.6} strokeScaleEnabled={false}/>
+              </Group>;
               if (obj.type === "rect") return <Rect key={obj.id} {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} fill={obj.fill} />;
               if (obj.type === "circle") return <Circle key={obj.id} {...common} x={obj.x} y={obj.y} radius={obj.radius} fill={obj.fill} />;
               if (obj.type === "oval") return <Ellipse key={obj.id} {...common} x={obj.x} y={obj.y} radiusX={obj.radiusX} radiusY={obj.radiusY} fill={obj.fill} />;
@@ -1717,9 +1794,11 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
               data-inline-editor aria-label="Edit note content" ref={textEditRef}
               value={editingValue}
               onChange={(e) => setEditingValue(e.target.value)}
+              onBeforeInput={e=>{if(["insertLineBreak","insertParagraph"].includes((e.nativeEvent as InputEvent).inputType)&&changeList(e.currentTarget,true))e.preventDefault()}}
               onBlur={() => (editingCell ? finishCellEdit() : finishTextEdit())}
               onKeyDown={(e) => {
                 if(e.nativeEvent.isComposing) return;
+                if(e.key==="Enter"&&!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&changeList(e.currentTarget,true)){e.preventDefault();return}
                 if (e.key === "Enter" && !e.shiftKey && (editingCell || e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
                   if (editingCell) finishCellEdit();
@@ -1788,7 +1867,6 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         </div>
       )}
 
-      {/* Save choice modal */}
       {contextMenu && selectedId && (
         <div
           className="fixed z-50 bg-white dark:bg-zinc-900 border rounded-lg shadow-lg py-1 min-w-[160px]"
@@ -1832,28 +1910,6 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
               </>
             );
           })()}
-        </div>
-      )}
-
-      {showSaveModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowSaveModal(false)}>
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-semibold mb-2">Save this note</h2>
-            <p className="text-sm text-zinc-500 mb-5">Would you like to create a new note or update the current one?</p>
-            <div className="flex flex-col gap-2">
-              <button onClick={() => performSave(true)} className="w-full py-2.5 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700">
-                Save as a new note
-              </button>
-              {currentNoteId && (
-                <button onClick={() => performSave(false)} className="w-full py-2.5 rounded-lg border border-zinc-300 dark:border-zinc-700 font-medium hover:bg-zinc-50 dark:hover:bg-zinc-800">
-                  Update the existing note
-                </button>
-              )}
-              <button onClick={() => setShowSaveModal(false)} className="w-full py-2 text-sm text-zinc-500 hover:underline">
-                Cancel
-              </button>
-            </div>
-          </div>
         </div>
       )}
 
