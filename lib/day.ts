@@ -4,7 +4,7 @@ export const tracks=[
  ["Clear Lines","Quiet Drive"],["First Dance","Rose Window"],["Fast Lane","Pulse"],["After Rain","Old Letters"]
 ].flatMap((pair,i)=>pair.map((name,j)=>({name,mood:moods[i],id:i*2+j})));
 export type Sticker={icon:string;x:number;y:number};
-export type Extras={colors?:Record<string,string>;photos:string[];stickers:Sticker[];song:number|null;signature:string;place:string;weather:string};
+export type Extras={noteIds?:string[];updates?:{time:string;text:string}[];colors?:Record<string,string>;photos:string[];stickers:Sticker[];song:number|null;signature:string;place:string;weather:string};
 export const emptyDay=():Extras=>({photos:[],stickers:[],song:null,signature:"",place:"",weather:""});
 export function unpack(raw?:string|null):Extras{
  const blank=emptyDay();
@@ -17,7 +17,9 @@ export function unpack(raw?:string|null):Extras{
   for(const [key,val] of Object.entries(d.colors||{})){
     if(/^[a-z]+$/.test(key)&&typeof val==="string"&&/^#[0-9a-f]{6}$/i.test(val))colors[key]=val;
   }
-  return {...(Object.keys(colors).length?{colors}:{}),photos:Array.isArray(d.photos)?d.photos.filter((p:unknown)=>str(p).match(/^(https?:\/\/|data:image\/)/i)).slice(0,8):[],
+  const noteIds:string[]=Array.isArray(d.noteIds)?d.noteIds.filter((v:unknown)=>typeof v==="string"):[];
+  const updates:Array<{time:string;text:string}>=Array.isArray(d.updates)?d.updates.filter((v:any)=>v&&typeof v.time==="string"&&typeof v.text==="string"):[];
+  return {...(noteIds.length?{noteIds}:{}),...(updates.length?{updates}:{}),...(Object.keys(colors).length?{colors}:{}),photos:Array.isArray(d.photos)?d.photos.filter((p:unknown)=>str(p).match(/^(https?:\/\/|data:image\/)/i)).slice(0,8):[],
     stickers:Array.isArray(d.stickers)?d.stickers.filter((s:Sticker)=>s&&typeof s.icon==="string"&&Number.isFinite(s.x)&&Number.isFinite(s.y)).slice(0,12):[],
     signature:str(d.signature),place:str(d.place),weather:str(d.weather),song:Number.isInteger(d.song)&&tracks[d.song]?d.song:null};
  }catch{return blank}
@@ -69,4 +71,14 @@ export function archiveDay(old:Version|null,next:Version):string|null{
   return {...v,media,image_url:pack({...rest,photos:[]})};
  });
  return "day:1:"+JSON.stringify({...current,versions,archive:pool.slice(current.photos.length)});
+}
+
+export function publicMedia(raw:string|null){
+ if(!raw)return null;
+ const {noteIds,...visible}=unpack(raw);
+ return pack(visible);
+}
+export function hasPublicContent(note:string,raw:string|null){
+ const d=unpack(raw);
+ return !!(note.trim()||d.updates?.some(u=>u.text.trim())||d.photos.length||d.song!==null||d.stickers.length||d.signature.trim()||d.place.trim()||d.weather.trim());
 }
