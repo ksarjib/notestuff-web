@@ -74,6 +74,12 @@ export default function Home() {
   const [syncError,setSyncError]=useState("");
   const [shareToSocial, setShareToSocial] = useState(false);
   const [settings, showSettings] = useState(false);
+  const [profileSavedAt,setProfileSavedAt]=useState(0);
+  useEffect(()=>{
+    if(!profileSavedAt)return;
+    const timer=window.setTimeout(()=>setProfileSavedAt(0),3000);
+    return ()=>window.clearTimeout(timer);
+  },[profileSavedAt]);
   const [socialPosts, setSocialPosts] = useState<any[]>([]);
   const [avatars,setAvatars]=useState<Record<string,string|null>>({});
   const authorIds=Array.from(new Set([userId,...socialPosts.map(post=>post.user_id)].filter(Boolean))).sort().join(",");
@@ -1206,8 +1212,12 @@ export default function Home() {
       </div>
 
       {/* Share confirmation dialog */}
+      <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-[max(1rem,env(safe-area-inset-top))] z-[120] flex justify-center">
+        {profileSavedAt>0&&<div className="rounded-full bg-emerald-800 text-white px-5 py-3 text-sm font-semibold shadow-lg">✓ Profile saved</div>}
+      </div>
       {settings&&userId&&<Profile key={userId} id={userId} initial={displayName} close={()=>showSettings(false)} saved={(name,photo)=>{
         setDisplayName(name);setAvatars(old=>({...old,[userId]:photo}));
+        showSettings(false);setProfileSavedAt(Date.now());
       }}/>}
       {showShareConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowShareConfirm(false)}>
