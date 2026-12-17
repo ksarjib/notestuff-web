@@ -119,7 +119,8 @@ export default function Profile({id,initial,close,saved}:{id:string;initial:stri
      }
      const result=await supabase.from("ns_handles").update({bio:bio.trim(),avatar}).eq("id",id).select("id").single();
      if(result.error){say("Could not save bio and avatar. Try again.");return}
-     saved(name.trim(),avatar);say("Profile saved.");
+     saved(name.trim(),avatar);
+   }catch{say("Could not save your profile. Check your connection and try again.")
    }finally{work(false)}
  }
  return <dialog ref={modal} onCancel={e=>{e.preventDefault();close()}} aria-label="My profile" className="m-auto w-full max-w-md max-h-[94dvh] overflow-auto bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 rounded-3xl backdrop:bg-black/50">
@@ -135,14 +136,14 @@ export default function Profile({id,initial,close,saved}:{id:string;initial:stri
       }}/>
       <div className="min-w-0"><div className="font-semibold break-all">@{username}</div>
       <button type="button" className={link} onClick={()=>file.current?.click()}>Change photo</button>
-      {avatar&&<button type="button" className="ml-3 text-sm text-red-500" onClick={()=>setAvatar(null)}>Remove</button>}</div>
+      {avatar&&<button type="button" className="ml-3 text-sm text-red-500" onClick={()=>{setAvatar(null);say("")}}>Remove</button>}</div>
      </div>
      <label className="block text-sm font-medium">Display name<input required maxLength={60} className={field} value={name} onChange={e=>{rename(e.target.value);say("")}}/></label>
      <label className="block text-sm font-medium">Bio <span className="float-right text-xs tabular-nums">{bio.length}/160</span><textarea rows={3} maxLength={160} className={field+" resize-none"} placeholder="A little about you…" value={bio} onChange={e=>{write(e.target.value);say("")}}/></label>
      <p className="text-xs text-zinc-500 dark:text-zinc-400">Other members can see your photo and bio.</p>
      <button className={action+" w-full"} disabled={busy||!name.trim()}>{busy?"Working…":"Save profile"}</button>
     </fieldset></form>
-    <p role="status" className="text-sm mt-2">{message}</p>
+    <p role="alert" className="text-sm mt-2 text-red-600 dark:text-red-300">{message}</p>
     <Email key={email} email={email} pending={pending} refresh={refresh}/>
     <p role="status" className="text-sm mt-2">{status}</p>
     </>}
