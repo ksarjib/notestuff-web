@@ -772,29 +772,26 @@ export default function Home() {
     setNotes(rows=>rows.filter(row=>row.id!==n.id));
   };
   const [clearing,setClearing]=useState(false);
-  const clearDay=async()=>{
-    if(!userId||!dayReady||clearing||!confirm("Clear "+dayDate+"? This permanently removes that day, its mood history, versions, photos and its Social post including comments and reactions. Other days are unaffected."))return;
+  const clearDay=async(date=dayDate,id?:string)=>{
+    if(!userId||clearing||publishing||!confirm("Delete "+date+"? This hides the day, its history, Social post, comments and reactions. A copy stays in storage."))return;
     setClearing(true);
     try{
       await dayQueue.current;
-      const rows=await supabase.from("my_day_posts").select("id").eq("user_id",userId).eq("date",dayDate);
-      if(rows.error)throw rows.error;
-      const ids=rows.data.map(row=>row.id);
-      if(ids.length){
-        const shared=await supabase.from("social_posts").delete().eq("user_id",userId).eq("type","myday").in("source_id",ids);
-        if(shared.error)throw shared.error;
+      if(!id){
+        const row=await supabase.from("my_day_posts").select("id").eq("user_id",userId).eq("date",date).maybeSingle();
+        if(row.error)throw row.error;
+        id=row.data?.id;
       }
-      const legacy=await supabase.from("social_posts").delete().eq("user_id",userId).eq("type","myday").is("source_id",null).eq("content->>date",dayDate);
-      if(legacy.error)throw legacy.error;
-      if(ids.length){
-        const removed=await supabase.from("my_day_posts").delete().eq("user_id",userId).in("id",ids).select("id");
-        if(removed.error||removed.data.length!==ids.length)throw removed.error||new Error("Could not remove every entry.");
+      if(id){
+        const {error}=await supabase.rpc("ns_archive_day",{day_key:id});
+        if(error)throw new Error(error.message);
       }
-      setViewingHistory(null);preview(null);setStory("");notify(0);
-      trail.current=trail.current.filter(r=>r.space!=="myday"||r.dayDate!==dayDate);
-      await loadMyDay(dayDate);void loadMyDayHistory();void loadSocialFeed();
-      dayMessage("Day cleared");
-    }catch(e){dayMessage("Could not finish clearing · "+String(e))}
+      setViewingHistory(null);setStory("");
+      trail.current=trail.current.filter(r=>r.space!=="myday"||r.dayDate!==date);
+      if(date===dayDate){preview(null);notify(0);await loadMyDay(date)}
+      void loadMyDayHistory();void loadSocialFeed();
+      dayMessage("Day deleted");
+    }catch(e){alert("Could not delete day · "+String(e))}
     finally{setClearing(false)}
   };
 
@@ -1059,7 +1056,7 @@ export default function Home() {
                  <button className="font-semibold text-indigo-500 py-2" disabled={publishing||!dayReady} onClick={()=>setShowShareConfirm(true)}>Sync now</button></>:
                  "Private by default. Sharing makes your post, photos and location visible to your accepted friends on Social."}
                 </div>
-                {dayReady&&<button className="text-sm text-red-600 dark:text-red-400 mb-4 py-2" disabled={clearing||publishing} onClick={clearDay}>Clear My Day</button>}
+                {dayReady&&<button className="text-sm text-red-600 dark:text-red-400 mb-4 py-2" disabled={clearing||publishing} onClick={()=>clearDay()}>Delete day</button>}
                 {dayReady&&<details className="py-3 border-y border-slate-200 dark:border-zinc-700">
                  <summary className="cursor-pointer font-medium text-sm">Version history · {versions.length}</summary>
                  {!versions.length&&<p className="text-xs py-2">Earlier versions will appear here after you edit a saved day.</p>}
@@ -1120,6 +1117,7 @@ export default function Home() {
                       <div className="text-sm text-zinc-500 mb-1">{viewingHistory.date}</div>
                       <Postcard {...viewingHistory} image={currentMedia(viewingHistory.image_url)}/>
                       <button className="w-full rounded-xl py-2 bg-indigo-600 text-white mb-2" onClick={()=>{setViewingHistory(null);void loadMyDay(viewingHistory.date)}}>Edit day & photos</button>
+                    <button className="w-full py-3 text-red-500" disabled={clearing||publishing} onClick={()=>clearDay(viewingHistory.date,viewingHistory.id)}>Delete this day</button>
                       <button onClick={() => setViewingHistory(null)} className="w-full py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-sm">Close</button>
                     </div>
                   </div>
