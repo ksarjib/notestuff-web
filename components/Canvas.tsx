@@ -65,6 +65,8 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
 
   const [mounted, setMounted] = useState(false);
   const [size, setSize] = useState({ width: 800, height: 500 });
+  const [moreActions,setMoreActions]=useState(false);
+  useBack(moreActions,()=>setMoreActions(false),6);
   const [showShapes, setShowShapes] = useState(false);
 
   const [tool, setTool] = useState<Tool>("select");
@@ -1127,8 +1129,8 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
       </div>}
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
 
-      <div className="flex flex-wrap items-center gap-1 px-2 py-1 border-b bg-white dark:bg-zinc-900 text-sm shrink-0 overflow-x-auto max-h-24">
-        <div className="flex flex-wrap gap-1">
+      <div className="relative z-10 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 p-1.5 border-b border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-sm shrink-0 lg:flex lg:flex-wrap">
+        <div role="toolbar" aria-label="Drawing tools" className="min-w-0 flex gap-1 overflow-x-auto overscroll-x-contain touch-pan-x [&>*]:shrink-0 [&_button]:min-w-10 [&_button]:min-h-10 lg:flex-wrap">
           {[
             { id: "text" as Tool, icon: Type, label: "Text" },
             { id: "heading" as Tool, icon: Heading, label: "Heading" },
@@ -1181,7 +1183,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
         </div>
 
         {canEdit && selectedTable && (
-          <div className="flex items-center gap-1 ml-2 pl-2 border-l border-zinc-200 dark:border-zinc-700">
+          <div className="col-span-2 order-last flex items-center gap-1 overflow-x-auto whitespace-nowrap [&>*]:shrink-0">
             <select aria-label="Toggle column total" className="max-w-36 text-xs p-1 bg-transparent" value="" onChange={e=>{
               const col=Number(e.target.value);
               updateTable(selectedTable.id,t=>({...t,cells:t.cells.map((row,i)=>i?row:row.map((c,j)=>j===col?{...c,sum:!c.sum}:c))}));
@@ -1196,7 +1198,7 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
           </div>
         )}
 
-        <div className="flex items-center gap-3 ml-2">
+        <div className="col-span-2 row-start-2 flex items-center justify-between px-2 py-1 gap-2 lg:gap-3">
           <label className="flex items-center gap-1 text-xs">
             Color
             <input
@@ -1239,26 +1241,30 @@ export default function Canvas({ seed, userId, currentNoteId, title, displayName
           </label>
           <label className="flex items-center gap-1 text-xs">
             Size
-            <input type="range" min={1} max={24} value={strokeWidth} onChange={(e) => setStrokeWidth(Number(e.target.value))} className="w-20" />
+            <input type="range" min={1} max={24} value={strokeWidth} onChange={(e) => setStrokeWidth(Number(e.target.value))} className="w-14 sm:w-20" />
             <span className="w-5">{strokeWidth}</span>
           </label>
         </div>
 
-        <div className="ml-auto flex gap-1">
-          <button title="Invite" onClick={() => setShowInvite(true)} className="p-2 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300">
-            <Users size={18} />
-          </button>
-          <button title="Save" onClick={openSaveModal} className="p-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300">
+        <div className="row-start-1 col-start-2 flex items-center gap-1 pl-1 border-l border-zinc-200 dark:border-zinc-700 lg:ml-auto">
+          <button title="Save" onClick={openSaveModal} aria-label="Save note" className="p-2.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300">
             <Save size={18} />
           </button>
+          <button className="p-2 lg:hidden text-lg" aria-label="More note actions" aria-expanded={moreActions} onClick={()=>setMoreActions(!moreActions)}>•••</button>
+        </div>
+        <div className={(moreActions?"flex":"hidden")+" col-span-2 order-last gap-2 justify-around lg:flex"}>
+          <button title="Invite" onClick={() => setShowInvite(true)} className="p-2 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300">
+            <Users size={18} /><span className="text-xs lg:hidden">Invite</span>
+          </button>
+
           <button title="Snapshot" onClick={takeSnapshot} className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
-            <Camera size={18} />
+            <Camera size={18} /><span className="text-xs lg:hidden">Snapshot</span>
           </button>
           <button title="Share to Social" onClick={shareCanvasToSocial} className="p-2 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300">
-            <Users size={18} />
+            <Users size={18} /><span className="text-xs lg:hidden">Share to Social</span>
           </button>
-          <button title="Clear" onClick={clearCanvas} className="p-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300">
-            <Trash2 size={18} />
+          <button title="Clear" onClick={()=>{if(confirm("Clear the note canvas?"))clearCanvas()}} className="p-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300">
+            <Trash2 size={18} /><span className="text-xs lg:hidden">Clear</span>
           </button>
         </div>
       </div>
