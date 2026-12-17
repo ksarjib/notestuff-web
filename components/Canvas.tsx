@@ -8,6 +8,7 @@ import {autoTag} from "../lib/noteKinds";
 import {useBack} from "../lib/useBack";
 import Konva from "konva";
 import type { ImageFrame } from "@/lib/imageFrames";
+import {mediaRef,uploadMedia,useMedia} from "@/lib/noteMedia";
 import useImage from "use-image";
 import {supabase,isDemo} from "@/lib/supabase";
 import { useCanvasSync } from "@/lib/useCanvasSync";
@@ -181,9 +182,15 @@ function LoadingFrame({frame,failed=false}:{frame:ImageFrame;failed?:boolean}) {
   </Group>;
 }
 
+function ChatImage({src}:{src:string}){
+  const url=useMedia(src);
+  return url?<img src={url} alt="Chat attachment" className="mt-1 max-h-32 rounded-lg"/>:<span>{url===undefined?"Loading image…":"Image unavailable"}</span>;
+}
+
 function CanvasImage({ obj, common }: { obj: Extract<CanvasObject, { type: "image" }>; common: any }) {
-  const [image,status] = useImage(obj.src, "anonymous");
-  if (!image) return <LoadingFrame frame={obj} failed={status==="failed"}/>;
+  const url=useMedia(obj.src);
+  const [image,status] = useImage(url||"", "anonymous");
+  if (!image) return <LoadingFrame frame={obj} failed={url===""||status==="failed"}/>;
   return <KonvaImage {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} image={image} />;
 }
 
@@ -499,20 +506,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     setUploads(prev=>[...prev,frame]);
     setTool("select");
     try {
-      let src = "";
-      if (userId) {
-        const path = `${userId}/canvas/${Date.now()}-${file.name}`;
-        const { error } = await supabase.storage.from("notestuff").upload(path, file, { upsert: true });
-        if (!error) src = supabase.storage.from("notestuff").getPublicUrl(path).data.publicUrl;
-      }
-      if (!src) {
-        src = await new Promise<string>((resolve,reject) => {
-          const reader = new FileReader();
-          reader.onerror = reader.onabort = () => reject(new Error("Image read failed"));
-          reader.onload = () => resolve(reader.result as string);
-          reader.readAsDataURL(file);
-        });
-      }
+      const src=await uploadMedia(file,userId||"",currentNoteId,"canvas");
       setObjects((prev) => [...prev, { ...frame, type: "image", src }]);
     } catch {
       alert("The image could not be added. Please try again.");
@@ -860,7 +854,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         case "line": return { variant:o.variant, id: o.id, type: o.type, points: o.points, stroke: o.stroke, strokeWidth: o.strokeWidth };
         case "freehand": return { id: o.id, type: o.type, points: o.points, stroke: o.stroke, strokeWidth: o.strokeWidth, tension: o.tension };
         case "text": return { id: o.id, type: o.type, x: o.x, y: o.y, text: o.text, fontSize: o.fontSize, fill: o.fill, fontStyle: o.fontStyle, fontWeight: o.fontWeight };
-        case "image": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, src: o.src };
+        case "image": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, src: mediaRef(o.src) };
         case "sticky": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, title: o.title, body: o.body, fill: o.fill };
         case "table": return { id: o.id, type: o.type, x: o.x, y: o.y, cols: o.cols, rows: o.rows, colWidths: o.colWidths, rowHeights: o.rowHeights, cells: o.cells, ...(o.caption?{caption:o.caption}:{}) };
         default: return o;
@@ -988,18 +982,9 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
   const sendChatImage = async (file: File) => {
     if (!currentNoteId || !userId) return;
-    const path = `${userId}/chat/${Date.now()}-${file.name}`;
-    const { error } = await supabase.storage.from("notestuff").upload(path, file, { upsert: true });
-    let imageUrl = "";
-    if (!error) {
-      imageUrl = supabase.storage.from("notestuff").getPublicUrl(path).data.publicUrl;
-    } else {
-      imageUrl = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.readAsDataURL(file);
-      });
-    }
+    let imageUrl:string;
+    try{imageUrl=await uploadMedia(file,userId,currentNoteId,"chat")}
+    catch{alert("The image could not be uploaded. Please try again.");return}
     await post({
       note_id: currentNoteId,
       user_id: userId,
@@ -1818,7 +1803,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                     <span className="font-medium text-xs w-24 shrink-0 truncate">{m.senderId && m.senderId === userId ? "You" : m.from}</span>
                     <span className="min-w-0 flex-1 break-all">
                       {m.text}
-                      {m.image && <img src={m.image} alt="" className="mt-1 max-h-32 rounded-lg" />}
+                      {m.image && <ChatImage src={m.image}/>}
                     </span>
                     <span className="text-xs text-zinc-400">{m.time}</span>
                   </div>
