@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {Camera,X,Mail,LockKeyhole} from "lucide-react";
-import {supabase} from "@/lib/supabase";
+import {supabase,isDemo} from "@/lib/supabase";
 
 const field="mt-1.5 block w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-transparent text-base font-normal p-3 focus:outline-indigo-500";
 const action="rounded-xl px-4 py-3 text-sm font-semibold bg-indigo-600 text-white disabled:opacity-50";
@@ -42,7 +42,7 @@ function Email({email,pending,refresh}:{email:string;pending:string;refresh:()=>
    try{
      const {error}=await supabase.auth.updateUser({email:target},{emailRedirectTo:window.location.origin});
      if(error){say(error.message);return}
-     select(email);sent(target);enter("");say("Check both inboxes for verification instructions.");
+     select(email);sent(target);enter("");say(isDemo?"Demo only. Use 123456 for both addresses. No email was sent.":"Check both inboxes for verification instructions.");
    }finally{work(false)}
  }
  async function verify(){
@@ -51,7 +51,7 @@ function Email({email,pending,refresh}:{email:string;pending:string;refresh:()=>
      const {error}=await supabase.auth.verifyOtp({type:"email_change",email:inbox,token:code.trim()});
      if(error){say(error.message);return}
      enter("");select(inbox===email?to:email);
-     say("Code accepted. Confirm the other address if still pending.");
+     say(isDemo?"Use 123456 for the second address.":"Code accepted. Confirm the other address if still pending.");
      await refresh();
    }finally{work(false)}
  }
@@ -72,7 +72,7 @@ function Email({email,pending,refresh}:{email:string;pending:string;refresh:()=>
       <button className={link} onClick={()=>{sent("");say("");enter("")}}>Edit address</button></div>
       <button className={link} onClick={()=>showCode(!numeric)}>Received a code?</button>
       {numeric&&<form onSubmit={e=>{e.preventDefault();void verify()}}>
-       <label>Code sent to<select className={field} value={inbox} onChange={e=>{select(e.target.value);enter("")}}><option>{email}</option><option>{to}</option></select></label>
+       <label>{isDemo?"Demo code for ":"Code sent to "}<select className={field} value={inbox} onChange={e=>{select(e.target.value);enter("")}}><option>{email}</option><option>{to}</option></select></label>
        <input className={field+" mb-2 tracking-widest"} aria-label="Verification code" inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{8}" maxLength={8} placeholder="8 digits" value={code} onChange={e=>enter(e.target.value.replace(/\D/g,""))}/>
        <button className={action}>Verify code</button>
       </form>}

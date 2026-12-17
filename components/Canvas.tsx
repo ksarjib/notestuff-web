@@ -8,7 +8,7 @@ import {useBack} from "../lib/useBack";
 import Konva from "konva";
 import type { ImageFrame } from "@/lib/imageFrames";
 import useImage from "use-image";
-import { supabase } from "@/lib/supabase";
+import {supabase,isDemo} from "@/lib/supabase";
 import { useCanvasSync } from "@/lib/useCanvasSync";
 import { useNoteChat } from "@/lib/useNoteChat";
 import { SaveAll, Undo2, Redo2, PaintBucket, Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Eraser, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
@@ -792,7 +792,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     if (currentNoteId || !userId || restored.current) return;
     restored.current = true;
     try {
-      const raw = localStorage.getItem(draftKey);
+      const raw = isDemo?null:localStorage.getItem(draftKey);
       if (!raw) return;
       const draft = JSON.parse(raw);
       const data = Array.isArray(draft) ? draft : draft.items;
@@ -807,7 +807,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     if (!userId || !dirty) return;
     const persist = () => {
       try {
-        localStorage.setItem(draftKey, JSON.stringify({title,items:objects,at:Date.now()}));
+        if(!isDemo)localStorage.setItem(draftKey, JSON.stringify({title,items:objects,at:Date.now()}));
         setDraftState("Draft on device");
       } catch { setDraftState("Draft storage full · Save now"); }
     };
@@ -923,7 +923,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const getShareLink = (mode: "read" | "write" = shareAccess) => {
     if (!currentNoteId) return "";
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return `${origin}/?note=${currentNoteId}&access=${mode}`;
+    return `${origin}${isDemo?"/demo":"/"}?note=${currentNoteId}&access=${mode}`;
   };
 
   const copyShareLink = async () => {
@@ -949,6 +949,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
       return;
     }
     const link = getShareLink();
+    if(isDemo){setInviteStatus("Simulated invite saved. No email sent. Shared demo links open the original example.");setInviteEmail("");setChatOpen(true);setCollaborators(prev=>[...new Set([...prev,email])]);return}
     setInviteStatus("Sending invite…");
 
     if (userId) {
@@ -1967,7 +1968,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                 </button>
               </div>
               {inviteStatus && <p className="text-xs text-emerald-600 mt-2">{inviteStatus}</p>}
-              <p className="text-xs text-zinc-400 mt-2">Sends the invite email automatically.</p>
+              <p className="text-xs text-zinc-400 mt-2">{isDemo?"Demo invitation only. No email will be sent.":"Sends the invite email automatically."}</p>
             </div>
 
             <button onClick={() => { setShowInvite(false); setInviteStatus(""); }} className="w-full mt-4 py-2 text-sm text-zinc-500 hover:underline">

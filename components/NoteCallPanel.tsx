@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {supabase} from "@/lib/supabase";
+import {supabase,isDemo} from "@/lib/supabase";
 import {Phone,PhoneOff,Mic,MicOff} from "lucide-react";
 
 // Sentence graph ranking for browsers without a local generative model.
@@ -38,6 +38,7 @@ async function summarize(lines:string[],full:boolean){
 type Room={token:string;busy:boolean;mine:boolean;offer?:string;answer?:string};
 type Call={pc:RTCPeerConnection;token:string;stream?:MediaStream;channel?:RTCDataChannel;recognizer?:any;poll?:number;timeout?:number;owner:boolean;joined?:boolean};
 export default function Discussion({note,open,messages}:{note:string;open:boolean;messages:{from:string;text:string}[]}){
+ const sample=note==="trail-map"?["Maya: Can we keep the last three trail maps offline?","Eli: Yes. The tile cache fits within our storage limit.","Theo: We should test a route without cell service.","Maya: Agreed. We will sync on Wi-Fi and add an offline badge.","Eli: I will deliver the tile endpoint by Thursday.","Theo: I’ll test airplane mode on Saturday and send a report."]:messages.map(m=>m.from+": "+m.text);
  const [room,setRoom]=useState<Room|null>(null);
  const [state,status]=useState("");
  const [info,tell]=useState("");
@@ -77,7 +78,7 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
    return ()=>{window.removeEventListener("pagehide",leave);leave()};
  },[note]);
  useEffect(()=>{
-   if(!open||state)return;
+   if(isDemo||!open||state)return;
    let live=true;
    const check=()=>signal("peek").then(r=>{if(live)setRoom(r)}).catch(()=>{if(live)tell("Call availability unavailable")});
    check();const timer=setInterval(check,5000);
@@ -98,6 +99,7 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
    try{await audio.current?.play();unblock(false)}catch{unblock(true)}
  }
  async function start(join:boolean){
+   if(isDemo){status("Simulated call");tell("No microphone access. Start the transcript to see a sample discussion.");update([]);show("");return}
    if(current.current)return;
    if(!navigator.mediaDevices?.getUserMedia||!window.RTCPeerConnection){tell("Audio calls require microphone and WebRTC support.");return}
    const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
@@ -182,20 +184,22 @@ export default function Discussion({note,open,messages}:{note:string;open:boolea
    {(open||state)&&<div className="flex flex-wrap gap-2 items-center pb-2">
      {state?<><span role="status" className="font-medium text-emerald-600">{state}</span>
        <button className={button} onClick={()=>{
+         if(isDemo){mute(!muted);return}
          const c=current.current;if(!c?.stream)return;
          if(!muted)stopSpeech(c);
          for(const t of c.stream.getAudioTracks())t.enabled=muted;
          mute(!muted);
        }}>{muted?<MicOff size={15}/>:<Mic size={15}/>}{muted?"Unmute":"Mute"}</button>
-       <button className="bg-red-600 text-white rounded-lg px-3 py-2 flex items-center gap-1" onClick={()=>end(current.current)}><PhoneOff size={15}/>Leave</button>
+       <button className="bg-red-600 text-white rounded-lg px-3 py-2 flex items-center gap-1" onClick={()=>{if(isDemo){status("");tell("Demo call ended");mute(false);caption(false)}else end(current.current)}}><PhoneOff size={15}/>Leave</button>
+       {isDemo&&<button className={button} onClick={()=>{update(sample);choose("Call");caption(true);tell("Sample transcript ready");show("")}}>Show sample transcript</button>}
        {state==="Live"&&<button disabled={muted} onClick={transcribe} className={button}>{captions?"Stop transcription":"Transcribe me"}</button>}
        {peerCaptions&&<span>Peer sharing captions</span>}
        {blocked&&<button className={button} onClick={play}>Enable sound</button>}
-     </>:<button className={button} disabled={room?.busy||room?.mine} onClick={()=>start(!!room)}><Phone size={15}/>{room?.busy?"Call full":room?.mine?"Call already open":room?"Join call":"Start audio call"}</button>}
+     </>:<button className={button} disabled={room?.busy||room?.mine} onClick={()=>start(!!room)}><Phone size={15}/>{room?.busy?"Call full":room?.mine?"Call already open":room?"Join call":isDemo?"Try demo call":"Start audio call"}</button>}
      {info&&<span role="status">{info}</span>}
    </div>}
    {open&&<div className="pb-2 space-y-2">
-     {state&&<p>Two-person call · Open Chat on the same note to join. Each person controls their own transcription.</p>}
+     {state&&!isDemo&&<p>Two-person call · Open Chat on the same note to join. Each person controls their own transcription.</p>}
      {lines.length>0&&<details><summary>Shared transcript · available until you leave this note or start another call</summary>
        <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-sans select-text">{lines.join("\n")}</pre></details>}
      <div className="flex items-center flex-wrap gap-1">

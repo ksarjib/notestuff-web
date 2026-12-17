@@ -19,12 +19,14 @@ import {MoodHistory,MoodInbox,useMoodInbox} from "@/components/MoodActivity";
 import Friends,{UsernameHint,checkHandle,normalize} from "@/components/Friends";
 import Canvas from "@/components/Canvas";
 import { Menu, X, LogOut, Download, Trash2, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import {supabase,isDemo} from "@/lib/supabase";
 
 type NoteSummary = Summary;
 type Space = "notes" | "myday" | "social";
 
 export default function Home() {
+  const [tour,setTour]=useState(false);
+  useBack(tour,()=>setTour(false),30);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [friendsReady,enableFriends]=useState(false);
   useEffect(()=>{
@@ -646,6 +648,7 @@ export default function Home() {
   };
 
   const handleLogout = async () => {
+    if(isDemo){window.location.assign("/demo");return}
     if (leave.current && !(await leave.current())) return;
     showSettings(false);
     await supabase.auth.signOut();
@@ -875,6 +878,23 @@ export default function Home() {
 
   return (
     <div ref={shell} className={(space==="notes"&&view==="canvas"?"fixed inset-x-0 top-0 ":"")+"group/shell flex h-[100dvh] overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"}>
+      {isDemo&&tour&&<div className="fixed inset-0 z-[200] bg-black/50 grid place-items-center p-4" onClick={()=>setTour(false)}>
+        <section role="dialog" aria-modal="true" aria-label="Explore NoteStuff" onClick={e=>e.stopPropagation()} className="max-w-md w-full bg-white dark:bg-zinc-900 rounded-3xl p-5 shadow-xl max-h-[88dvh] overflow-auto">
+          <div className="flex items-center justify-between"><h2 className="text-lg font-semibold">Explore Maya’s workspace</h2><button aria-label="Close tour" onClick={()=>setTour(false)} className="p-2"><X size={18}/></button></div>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mb-4">Try any edit. This fictional workspace resets on refresh. Calls and emails are simulated.</p>
+          {[
+            {title:"Personalize a postcard",hint:"Move a sticker, change the music or restore a past day.",act:()=>{setSpace("myday");void loadMyDay()}},
+            {title:"Catch up with friends",hint:"Reply to Theo, check moods or find @alexruns.",act:()=>setSpace("social")},
+            {title:"Explore the note library",hint:"Try a checklist, a weekly plan or the trip budget.",act:()=>{chooseCategory(null);setSpace("notes");setView("notes");void loadNotesList()}},
+            {title:"Open the project canvas",hint:"Edit the diagram. Open Chat to try a call and summarize it.",act:()=>{const n=notes.find(n=>n.id==="trail-map");if(n)openLibraryNote(n);else alert("Reset the demo to restore this note.")}},
+            {title:"Edit Maya’s profile",hint:"Try a new bio, avatar or email verification.",act:()=>showSettings(true)}
+          ].map((v,i)=><button key={v.title} className="w-full flex text-left gap-3 py-3 border-t border-zinc-200 dark:border-zinc-700" onClick={()=>{setTour(false);if(i===4)v.act();else void go(v.act)}}>
+            <span className="rounded-full bg-indigo-100 text-indigo-800 size-7 grid place-items-center shrink-0 text-xs font-bold">{i+1}</span><span><strong className="block text-sm">{v.title}</strong><span className="text-xs text-zinc-500 dark:text-zinc-400">{v.hint}</span></span>
+          </button>)}
+          <div className="flex items-center justify-between mt-3"><button className="text-sm text-indigo-500" onClick={()=>location.assign("/demo")}>Reset demo</button>
+          <button className="text-sm font-semibold rounded-xl px-4 py-2 bg-indigo-600 text-white" onClick={async()=>{try{await navigator.clipboard.writeText(location.origin+"/demo");alert("Demo link copied")}catch{prompt("Copy demo link",location.origin+"/demo")}}}>Copy demo link</button></div>
+        </section>
+      </div>}
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex w-64 flex-col border-r border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shrink-0">
         <div className="flex items-center gap-2 px-5 py-4 border-b">
@@ -903,7 +923,7 @@ export default function Home() {
         <div className="p-3 border-t space-y-1">
           {profileButton}
           <button onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 text-sm">
-            <LogOut size={16} /> Log out
+            <LogOut size={16} /> {isDemo?"Reset demo":"Log out"}
           </button>
         </div>
       </aside>
@@ -945,7 +965,7 @@ export default function Home() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <div className="hidden lg:block max-w-28 truncate text-sm text-zinc-500">{user}</div>
+            {isDemo?<button onClick={()=>setTour(true)} className="shrink-0 rounded-full bg-indigo-100 dark:bg-indigo-950 px-3 py-1.5 text-xs font-semibold text-indigo-800 dark:text-indigo-200">Demo tour ↗</button>:<div className="hidden lg:block max-w-28 truncate text-sm text-zinc-500">{user}</div>}
           </div>
         </header>
 
@@ -972,7 +992,7 @@ export default function Home() {
               </div>
               <div className="p-3 border-t">
                 <button onClick={handleLogout} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 text-left">
-                  <LogOut size={18} /> Log out
+                  <LogOut size={18} /> {isDemo?"Reset demo":"Log out"}
                 </button>
               </div>
             </div>
@@ -1012,6 +1032,7 @@ export default function Home() {
                   {dayReady&&dayDate!==today&&<button className="text-sm text-indigo-500 mt-2" onClick={()=>void loadMyDay()}>Back to today</button>}
                 </div>
 
+                  {isDemo&&<button onClick={()=>setTour(true)} className="text-left w-full rounded-xl px-3 py-2 mb-2 text-xs bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">You’re exploring as Maya. Edits reset on refresh. <b>Take a tour →</b></button>}
                   <div className="text-xs mb-2" role="status">{dayStatus}</div>
                   {dayReady&&userId&&<MoodHistory key={userId+dayDate} me={userId} date={dayDate} revision={moodRevision}/>}
                   {dayReady&&shareToSocial&&<div className="text-xs mb-2">
