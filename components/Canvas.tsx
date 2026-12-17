@@ -1,7 +1,7 @@
 "use client";
-
+import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Stage, Arrow, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
+import { Shape, Stage, Arrow, Layer, Rect, Circle, Ellipse, Text, Line, RegularPolygon, Image as KonvaImage, Group, Transformer } from "react-konva";
 import {autoTag} from "../lib/noteKinds";
 import {useBack} from "../lib/useBack";
 import Konva from "konva";
@@ -10,14 +10,44 @@ import useImage from "use-image";
 import { supabase } from "@/lib/supabase";
 import { useCanvasSync } from "@/lib/useCanvasSync";
 import { useNoteChat } from "@/lib/useNoteChat";
-import { Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Eraser, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
+import { Undo2, Redo2, PaintBucket, Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Eraser, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
 
-type Tool = "arrow" | "doubleArrow" | "curve" | "eraser" | "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
+type Tool = "bucket" | "arrow" | "doubleArrow" | "curve" | "eraser" | "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
 
 import {total, type Cell as TableCell, type Seed} from "../lib/templates";
 
+const shapePaths:Partial<Record<Tool,string>>={
+  rect:"M3 5H21V19H3Z",circle:"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0",
+  oval:"M2 12a10 7 0 1 0 20 0a10 7 0 1 0 -20 0",triangle:"M12 3L22 20H2Z",
+  line:"M4 20L20 4",arrow:"M3 12H21M15 6L21 12L15 18",
+  doubleArrow:"M3 12H21M15 6L21 12L15 18M9 6L3 12L9 18",curve:"M2 16C8 -10 16 34 22 8"
+};
+
+// Fill connected transparent runs. An open path reaches the edge of the paper.
+function enclosedRuns(pixels:Uint8ClampedArray,w:number,h:number,x:number,y:number){
+  const open=(p:number)=>pixels[4*p+3]<24;
+  if(x<0||x>=w||y<0||y>=h||!open(y*w+x))return [];
+  const pending=[y*w+x], runs:number[]=[];
+  while(pending.length){
+    const p=pending.pop()!;
+    if(!open(p))continue;
+    const row=Math.floor(p/w),base=row*w;
+    if(!row||row===h-1)return null;
+    let left=p,right=p;
+    while(left>base&&open(left-1))left--;
+    while(right<base+w-1&&open(right+1))right++;
+    if(left===base||right===base+w-1)return null;
+    runs.push(left-base,row,right-left+1);
+    for(let i=left;i<=right;i++){
+      pixels[4*i+3]=255;
+      for(const next of [i-w,i+w])if(open(next)&&(i===left||!open(next-1)))pending.push(next);
+    }
+  }
+  return runs;
+}
+
 type CanvasObject =
-  | { id: string; type: "rect"; x: number; y: number; width: number; height: number; fill: string }
+  | { id: string; type: "rect"; x: number; y: number; width: number; height: number; spans?:number[]; fill: string }
   | { id: string; type: "circle"; x: number; y: number; radius: number; fill: string }
   | { id: string; type: "oval"; x: number; y: number; radiusX: number; radiusY: number; fill: string }
   | { id: string; type: "triangle"; x: number; y: number; radius: number; fill: string }
@@ -186,7 +216,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     const viewport = window.visualViewport;
     const reveal = () => {
       const input = document.activeElement;
-      if (input?.getAttribute("aria-label") === "Chat message")
+      if (input && (input===textEditRef.current||input.getAttribute("aria-label")==="Chat message"))
         input.scrollIntoView({ block: "nearest" });
     };
     viewport?.addEventListener("resize", reveal);
@@ -197,8 +227,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     const list = chatList.current;
     if (list) list.scrollTop = list.scrollHeight;
   }, [messages.length, chatOpen]);
-  const [stickyTitle,setStickyTitle]=useState("");
-  const [stickyBody,setStickyBody]=useState("");
+
   const showTableDropdown = tool === "table";
   const pendingText = useRef<Extract<CanvasObject,{type:"text"}> | null>(null);
   const stickyField = useRef<"title"|"body">("title");
@@ -311,10 +340,14 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     if (!canEdit) return;
     stickyField.current = field;
     const value = id.startsWith("demo-") && ["My Note Title","Double-click text to edit"].includes(text) ? "" : text;
-    setEditingTextId(id);
-    setEditingValue(value);
-    setEditPos({ x, y, fontSize });
-    setTimeout(() => textEditRef.current?.focus(), 10);
+    flushSync(()=>{
+      setEditingCell(null);
+      setEditingTextId(id);
+      setEditingValue(value);
+      setEditPos({x,y,fontSize});
+    });
+    textEditRef.current?.focus({preventScroll:true});
+
   };
 
   const finishTextEdit = () => {
@@ -324,6 +357,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     setEditingTextId(null);
     if (!canEdit || !editedId) return;
     if (draft) {
+      setTool("select");
       if (editingValue.trim() && editingValue.trim() !== "•")
         setObjects(prev => [...prev, {...draft, text:editingValue}]);
       return;
@@ -331,7 +365,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     const field = stickyField.current;
     setObjects(prev => prev.filter(o => o.id !== editedId || o.type !== "text" || editingValue.trim())
       .map(o => o.id !== editedId ? o : o.type === "text" ? {...o,text:editingValue}
-        : o.type === "sticky" ? {...o,[field]:editingValue || (field==="title"?"Sticky Note":" ")} : o));
+        : o.type === "sticky" ? {...o,[field]:editingValue} : o));
   };
 
   const createTextAt = (pos: { x: number; y: number }, style: "text" | "heading" | "bullet" = "text") => {
@@ -342,9 +376,9 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     if (style === "heading") { text = ""; fontSize = 32; fontWeight = "bold"; }
     else if (style === "bullet") { text = "• "; fontSize = 18; }
     else { text = ""; fontSize = 18; }
-    const newObj: CanvasObject = { id, type: "text", x: pos.x, y: Math.max(0,pos.y - fontSize / 2), text, fontSize, fill: strokeColor, fontWeight };
+    const newObj: CanvasObject = { id, type: "text", x: Math.max(0,Math.min(pos.x,(stageRef.current?.width()||size.width)-72)), y: Math.max(0,pos.y - fontSize / 2), text, fontSize, fill: strokeColor, fontWeight };
     pendingText.current = newObj;
-    setTool("select");
+
     startTextEdit(id, text, newObj.x, newObj.y, fontSize);
   };
 
@@ -359,8 +393,8 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         y: pos.y - 60,
         width: 200,
         height: 160,
-        title: stickyTitle.trim()||"Sticky Note",
-        body: stickyBody.trim()||"Tap to edit…",
+        title:"", body:"",
+
         fill: "#fef08a",
       },
     ]);
@@ -379,7 +413,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         id,
         type: "table",
         x: Math.max(0,Math.min(pos.x,size.width-safeCols*110)),
-        y: pos.y,
+        y: Math.max(28,pos.y), caption:"Table title",
         cols: safeCols,
         rows: safeRows,
         colWidths: Array(safeCols).fill(110),
@@ -492,19 +526,49 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
   const getPointer = () => stageRef.current?.getPointerPosition() ?? null;
 
+  const paintPaper=(spans?:number[])=>{
+    const id=spans?"region-"+crypto.randomUUID():"canvas-background";
+    setObjects(prev=>[...prev.filter(o=>o.id!==id&&!(spans&&o.type==="rect"&&o.spans&&
+      o.spans.length===spans.length&&o.spans.every((v,i)=>v===spans[i]))),
+      {type:"rect",id,x:0,y:0,width:0,height:0,fill:fillColor,spans}]);
+  };
+  const paintAt=(target:Konva.Node,pos:{x:number;y:number})=>{
+    const stage=stageRef.current;
+    if(!stage)return;
+    if(target!==stage){
+      setObjects(prev=>prev.map(o=>o.id===target.id()&&
+        (o.type==="rect"||o.type==="triangle"||o.type==="oval"||o.type==="circle")?{...o,fill:fillColor}:o));
+      return;
+    }
+    const ink=new Konva.Group();
+    for(const node of stage.getLayers()[0].getChildren())if(node instanceof Konva.Line)ink.add(node.clone());
+    if(!ink.getChildren().length){paintPaper();return}
+    const width=Math.ceil(stage.width()),height=Math.ceil(stage.height());
+    if(width*height>8000000){ink.destroy();window.alert("This drawing is too large for enclosed fill.");return}
+    const mask=ink.toCanvas({x:0,y:0,width,height,pixelRatio:1});
+    ink.destroy();
+    const data=mask.getContext("2d")!.getImageData(0,0,width,height).data;
+    mask.width=mask.height=0;
+    const runs=enclosedRuns(data,width,height,Math.floor(pos.x),Math.floor(pos.y));
+    if(runs===null)paintPaper();
+    else if(runs.length)paintPaper(runs);
+  };
+
   const handlePointerDown = (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
     if (!canEdit && tool !== "select") return;
     const pos = getPointer();
     if (!pos) return;
 
-    textEditRef.current?.blur();
+    if(editingTextId||editingCell){textEditRef.current?.blur();return;}
     if ("button" in e.evt && e.evt.button !== 0) return;
+    if(tool==="bucket"){paintAt(e.target,pos);return}
     if (tool === "eraser") {
       setIsDrawing(true);
       eraseAt(pos);
       return;
     }
     if (tool === "text" || tool === "heading" || tool === "bullet") {
+      if(e.evt.cancelable)e.evt.preventDefault();
       createTextAt(pos, tool);
       return;
     }
@@ -712,7 +776,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const serializeCanvas = (objs: CanvasObject[]): CanvasObject[] => {
     return objs.map((o) => {
       switch (o.type) {
-        case "rect": return { id: o.id, type: o.type, x: o.x, y: o.y, width: o.width, height: o.height, fill: o.fill };
+        case "rect": return {...o};
         case "circle": return { id: o.id, type: o.type, x: o.x, y: o.y, radius: o.radius, fill: o.fill };
         case "oval": return { id: o.id, type: o.type, x: o.x, y: o.y, radiusX: o.radiusX, radiusY: o.radiusY, fill: o.fill };
         case "triangle": return { id: o.id, type: o.type, x: o.x, y: o.y, radius: o.radius, fill: o.fill };
@@ -912,7 +976,6 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const objectsRef = useRef(objects);
   useEffect(() => { objectsRef.current = objects; }, [objects]);
 
-
   // Resolve access (owner / read / write) and register collaborator from share link
   useEffect(() => {
     if (!currentNoteId || !userId) return;
@@ -945,8 +1008,6 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     })();
     return () => { cancelled = true; };
   }, [currentNoteId, userId]);
-
-
 
   // Presence: track who is viewing
 
@@ -1003,7 +1064,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const context=tool==="select"?objects.find(o=>o.id===selectedId)?.type||"":tool;
   const ink=["brush","pencil","freehand","line","arrow","doubleArrow","curve"].includes(context);
   const stroke=ink||["text","heading","bullet"].includes(context);
-  const fill=["rect","circle","oval","triangle"].includes(context)||(tool==="select"&&context==="sticky");
+  const fill=["bucket","rect","circle","oval","triangle"].includes(context)||(tool==="select"&&context==="sticky");
   const takeSnapshot = () => {
     const stage = stageRef.current;
     if(tasks){const link=document.createElement("a");link.download="checklist.png";link.href=taskImage(tasks);link.click();return}
@@ -1044,10 +1105,15 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
   const startCellEdit = (tableId: string, row: number, col: number, currentText: string, x: number, y: number) => {
     if (!canEdit) return;
-    setEditingCell({ tableId, row, col });
-    setEditingValue(currentText);
-    setEditPos({ x, y, fontSize: 14 });
-    setTimeout(() => textEditRef.current?.focus(), 10);
+    flushSync(()=>{
+      setEditingTextId(null);
+      setEditingCell({tableId,row,col});
+      setEditingValue(currentText);
+      setEditPos({x,y:Math.max(0,y),fontSize:row<0?15:14});
+    });
+    textEditRef.current?.focus({preventScroll:true});
+    if(row<0)textEditRef.current?.select();
+
   };
 
   const finishCellEdit = () => {
@@ -1055,6 +1121,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     setObjects((prev) =>
       prev.map((o) => {
         if (o.id === editingCell.tableId && o.type === "table") {
+          if(editingCell.row<0)return {...o,caption:editingValue.trim()||"Table title"};
           const newCells = o.cells.map((r, ri) =>
             r.map((c, ci) => (ri === editingCell.row && ci === editingCell.col ? { ...c, text: editingValue } : c))
           );
@@ -1199,9 +1266,38 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   ];
 
   const selectedTable = objects.find((o) => o.id === selectedId && o.type === "table") as Extract<CanvasObject, { type: "table" }> | undefined;
-
+          const paperWidth=Math.max(size.width,...visible.map(o=>o.type==="table" ? o.x+o.colWidths.reduce((a,b)=>a+b,0)+8 : 0));
+  const paperHeight=Math.max(size.height, ...frames.map(frame=>frame.y+frame.height+8), ...visible.map(o => "points" in o ?
+            o.points.reduce((max, v, i) => i % 2 ? Math.max(max, v + 16) : max, 0)
+            : o.y + (o.type==="table" ? o.rowHeights.reduce((a,b)=>a+b,0)+52 : o.type==="text" ? o.fontSize*o.text.split("\n").length+32 : "height" in o ? o.height : "radius" in o ? o.radius : 60)));
+  const editCaption=(table:Extract<CanvasObject,{type:"table"}>)=>{
+    if(tool==="select")startCellEdit(table.id,-1,0,table.caption||"",table.x,table.y-23);
+  };
+  const active=objects.find(o=>o.id===(editingCell?.tableId||editingTextId))||pendingText.current;
+  const font=editPos.fontSize, scale=Math.min(1,font/16);
+  const cell=editingCell&&editingCell.row>=0;
+  let width=Math.min(Math.max(64,...editingValue.split("\n").map(line=>(line.length+2)*font*.7)),Math.max(48,paperWidth-editPos.x));
+  let height=font*1.2*editingValue.split("\n").length+4;
+  let bg="white",color="#111827",bold=false;
+  if(active?.type==="table"&&editingCell){
+    width=cell?active.colWidths[editingCell.col]:active.colWidths.reduce((a,b)=>a+b,0);
+    height=cell?active.rowHeights[editingCell.row]:22;
+    bold=editingCell.row<=0;
+    if(editingCell.row===0)bg="#f3f4f6";
+  }else if(active?.type==="sticky"){
+    width=active.width-20;
+    bold=stickyField.current==="title";
+    height=bold?24:active.height-46;
+    bg=active.fill;
+  }else if(active?.type==="text"){
+    bold=active.fontWeight==="bold"||active.fontStyle==="bold";
+    color=active.fill;
+    const paper=objects.find(o=>o.id==="canvas-background");
+    if(paper&&paper.type==="rect")bg=paper.fill;
+  }
   return (
-    <div className="flex flex-col h-full min-h-0 overflow-clip min-w-0 overscroll-contain">
+    <div data-note-editor className="flex flex-col h-full min-h-0 overflow-clip min-w-0 overscroll-contain [&_input:focus]:outline-blue-500 [&_textarea:not([data-inline-editor]):focus]:outline-blue-500">
+      <style>{`@media (pointer:coarse){[class~="group/shell"]:has([data-note-editor]) :is(input,textarea,select):not([data-inline-editor]){font-size:16px!important}}`}</style>
       {decision && <div className="fixed inset-0 z-[100] bg-black/45 grid place-items-center p-4" onKeyDown={e=>{if(e.key==="Escape") decision("stay");}}>
         <section role="dialog" aria-modal="true" aria-label="Save new note" className="bg-white dark:bg-zinc-900 rounded-2xl p-5 w-full max-w-sm shadow-xl">
           <h2 className="font-semibold text-lg">Save this note?</h2>
@@ -1225,12 +1321,20 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             { id: "select" as Tool, icon: MousePointer2, label: "Select" },
             { id: "table" as Tool, icon: Table, label: "Table" },
             { id: "sticky" as Tool, icon: StickyNote, label: "Sticky Note" },
+            {id:"bucket" as Tool, icon:PaintBucket,label:"Fill color"},
           ].filter(({id})=>!allowed||allowed.includes(id)).map(({ id, icon: Icon, label }) => (
             <button
               key={id}
               disabled={!canEdit && id!=="select"}
               title={label}
               onClick={() => {
+                if(id==="sticky"){
+                  const box=containerRef.current;
+                  setShowShapes(false);
+                  transformerRef.current?.nodes([]);
+                  createStickyAt({x:(box?.scrollLeft||0)+Math.max(104,size.width/2),y:(box?.scrollTop||0)+80});
+                  return;
+                }
                 if (id === "table") {
                   setTool(showTableDropdown ? "select" : "table");
                 } else setTool(id);
@@ -1243,8 +1347,8 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
               <Icon size={18} />
             </button>
           ))}
-          <button title="Undo" disabled={!canEdit || historyIndex<=0} onClick={undo} className="p-2 disabled:opacity-40">↶</button>
-          <button title="Redo" disabled={!canEdit || historyIndex>=history.length-1} onClick={redo} className="p-2 disabled:opacity-40">↷</button>
+          <button aria-label="Undo" title="Undo" disabled={!canEdit || historyIndex<=0} onClick={undo} className="p-2 text-indigo-700 dark:text-indigo-300 disabled:text-zinc-500 dark:disabled:text-zinc-400"><Undo2 size={21} strokeWidth={2.4}/></button>
+          <button aria-label="Redo" title="Redo" disabled={!canEdit || historyIndex>=history.length-1} onClick={redo} className="p-2 text-indigo-700 dark:text-indigo-300 disabled:text-zinc-500 dark:disabled:text-zinc-400"><Redo2 size={21} strokeWidth={2.4}/></button>
           {["text","heading","bullet"].includes(tool) && <span className="self-center text-xs">Tap canvas to type</span>}
           {free&&<>          <div className="relative" >
             <button
@@ -1270,6 +1374,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
         {canEdit && selectedTable && (
           <div className="col-span-2 order-last flex items-center gap-1 overflow-x-auto whitespace-nowrap [&>*]:shrink-0">
+            <button className="text-sm px-2" onClick={()=>editCaption(selectedTable)}>Edit title</button>
             <select aria-label="Toggle column total" className="max-w-36 text-xs p-1 bg-transparent" value="" onChange={e=>{
               const col=Number(e.target.value);
               updateTable(selectedTable.id,t=>({...t,cells:t.cells.map((row,i)=>i?row:row.map((c,j)=>j===col?{...c,sum:!c.sum}:c))}));
@@ -1325,6 +1430,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
               className="w-7 h-7 rounded cursor-pointer border"
             />
           </label>}
+          {tool==="bucket"&&<><button className="rounded-lg px-3 py-1 text-sm bg-indigo-600 text-white" onClick={()=>paintPaper()}>Fill canvas</button><span className="text-xs">Tap a shape or closed area</span></>}
           {ink&&          <label className="flex items-center gap-1 text-xs">
             Size
             <input type="range" min={1} max={24} value={strokeWidth} onChange={(e) => setStrokeWidth(Number(e.target.value))} className="w-14 sm:w-20" />
@@ -1356,12 +1462,15 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
       </div>
 
       {["line","arrow","doubleArrow","curve"].includes(tool)&&<p className="text-xs py-1 text-center">Drag to draw or tap for a standard size</p>}
-      {showShapes&&<div ref={shapesMenuRef} className="flex flex-wrap gap-2 p-2 border-b text-sm">
-        {shapeTools.map(s=><button key={s.id} className="px-3 py-2 rounded-lg bg-indigo-50 text-indigo-800" onClick={()=>selectShape(s.id)}>{s.label}</button>)}
+      {showShapes&&<div ref={shapesMenuRef} className="grid grid-cols-4 gap-2 p-2 border-b max-w-xs mx-auto w-full">
+        {shapeTools.map(s=><button key={s.id} aria-label={s.label} title={s.label} className="grid place-items-center py-3 rounded-xl bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 hover:bg-indigo-100" onClick={()=>selectShape(s.id)}>
+          <svg aria-hidden viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={shapePaths[s.id]}/></svg>
+        </button>)}
       </div>}
-      {(showTableDropdown||tool==="sticky")&&<div className="max-h-[42%] overflow-y-auto [&_input]:text-base [&_textarea]:text-base p-3 border-b bg-white dark:bg-zinc-900 shrink-0">
+
+      {showTableDropdown&&<div className="max-h-[42%] overflow-y-auto [&_input]:text-base [&_textarea]:text-base p-3 border-b bg-white dark:bg-zinc-900 shrink-0">
         <div className="max-w-sm mx-auto">
-        {showTableDropdown?<><div className="text-xs font-medium mb-2">Table size</div>
+        <div className="text-xs font-medium mb-2">Table size</div>
               <div className="flex gap-2 mb-2">
                 <div className="flex-1">
                   <label className="block text-[10px] text-zinc-500">Rows</label>
@@ -1372,19 +1481,16 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                   <input type="number" min={1} max={10} value={tableCols} onChange={(e) => setTableCols(Math.max(1, Math.min(10, Math.floor(Number(e.target.value)) || 1)))} className="w-full px-2 py-1 border rounded text-sm" />
                 </div>
               </div>
-              </>:<>
-         <input className="w-full rounded-lg border p-2 mb-2" placeholder="Sticky note title" value={stickyTitle} onChange={e=>setStickyTitle(e.target.value)}/>
-         <textarea className="w-full rounded-lg border p-2" placeholder="Write a note…" value={stickyBody} onChange={e=>setStickyBody(e.target.value)}/>
-        </>}
+
         <div className="flex justify-end gap-4 text-sm mt-2">
          <button onClick={()=>setTool("select")}>Cancel</button>
          <button className="px-4 py-2 rounded-lg bg-indigo-600 text-white" disabled={!canEdit} onClick={()=>{
           const box=containerRef.current;
-          const x=(box?.scrollLeft||0)+Math.max(10,(size.width-(showTableDropdown?tableCols*110:200))/2);
-          const y=(box?.scrollTop||0)+28;
-          if(showTableDropdown)createTableAt({x,y},tableRows,tableCols);
-          else {createStickyAt({x:x+100,y:y+60});setStickyTitle("");setStickyBody("")}
-         }}>Add {showTableDropdown?"table":"sticky note"}</button>
+          const x=(box?.scrollLeft||0)+Math.max(10,(size.width-tableCols*110)/2);
+          const y=(box?.scrollTop||0)+44;
+          createTableAt({x,y},tableRows,tableCols);
+         }}>Add table</button>
+
         </div></div>
       </div>}
       <div ref={containerRef} className={"flex-1 min-h-0 min-w-0 relative overflow-auto overscroll-contain bg-white p-1 "+(tasks?"dark:bg-zinc-950":"")}>
@@ -1407,10 +1513,8 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         </div>
         {tasks?<Checklist table={tasks} editable={canEdit} change={rows=>updateTable(tasks.id,t=>withTasks(t,rows))}/>:<Stage
           ref={stageRef}
-          width={Math.max(size.width,...visible.map(o=>o.type==="table" ? o.x+o.colWidths.reduce((a,b)=>a+b,0)+8 : 0))}
-          height={Math.max(size.height, ...frames.map(frame=>frame.y+frame.height+8), ...visible.map(o => "points" in o ?
-            o.points.reduce((max, v, i) => i % 2 ? Math.max(max, v + 16) : max, 0)
-            : o.y + (o.type==="table" ? o.rowHeights.reduce((a,b)=>a+b,0)+52 : o.type==="text" ? o.fontSize*o.text.split("\n").length+32 : "height" in o ? o.height : "radius" in o ? o.radius : 60)))}
+          width={paperWidth} height={paperHeight}
+
           onDragEnd={e => {
             if (!canEdit || tool !== "select" || !e.target.id()) return;
             const id = e.target.id();
@@ -1436,7 +1540,15 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
           style={{ background: "#ffffff", borderRadius: "0.5rem", boxShadow: "0 1px 3px rgb(0 0 0 / 0.08)", touchAction: "none" }}
         >
           <Layer>
+            {visible.map(o=>o.type==="rect"&&o.id==="canvas-background"?<Rect key={o.id} listening={false} width={paperWidth} height={paperHeight} fill={o.fill}/>:null)}
+            {visible.map(o=>o.type==="rect"&&o.spans?<Shape key={o.id} listening={false} fill={o.fill} perfectDrawEnabled={false} sceneFunc={(ctx,shape)=>{
+              const runs=o.spans!;
+              ctx.beginPath();
+              for(let i=0;i<runs.length;i+=3)ctx.rect(runs[i],runs[i+1],runs[i+2],1);
+              ctx.fillStrokeShape(shape);
+            }}/>:null)}
             {visible.map((obj) => {
+              if(obj.type==="rect"&&(obj.spans||obj.id==="canvas-background"))return null;
               const common = { id: obj.id, dragDistance: 6, onTransformEnd: (e:Konva.KonvaEventObject<Event>)=>finishTransform(e.target), draggable: canEdit && tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id), onContextMenu: (e: any) => handleContextMenu(e, obj.id) };
               if (obj.type === "rect") return <Rect key={obj.id} {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} fill={obj.fill} />;
               if (obj.type === "circle") return <Circle key={obj.id} {...common} x={obj.x} y={obj.y} radius={obj.radius} fill={obj.fill} />;
@@ -1452,7 +1564,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                   <Group key={obj.id} id={obj.id} dragDistance={6} onTransformEnd={e=>finishTransform(e.target)} x={obj.x} y={obj.y} draggable={canEdit && tool === "select"} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
                     <Rect width={obj.width} height={obj.height} fill={obj.fill} cornerRadius={8} shadowBlur={4} shadowOpacity={0.15} />
                     <Text
-                      text={obj.title}
+                      height={24} text={obj.title||"Title"} opacity={obj.title?1:0.55}
                       fontSize={16}
                       fontStyle="bold"
                       fill="#111827"
@@ -1463,7 +1575,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                       onTap={() => tool==="select" && startTextEdit(obj.id, obj.title, obj.x + 10, obj.y + 10, 16)}
                     />
                     <Text
-                      text={obj.body}
+                      height={obj.height-46} text={obj.body||"Tap to write…"} opacity={obj.body?1:0.6}
                       fontSize={14}
                       fill="#374151"
                       x={10}
@@ -1483,7 +1595,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
                 return (
                   <Group key={obj.id} id={obj.id} x={obj.x} y={obj.y} draggable={canEdit && tool === "select" && !resizing} onClick={() => handleSelect(obj.id)} onTap={() => handleSelect(obj.id)} onContextMenu={(e) => handleContextMenu(e, obj.id)}>
-                    {obj.caption && <Text text={obj.caption} y={-23} fontSize={15} fontStyle="bold" fill="#334155" width={xAcc} wrap="none" ellipsis/>}
+                    <Text text={obj.caption||"Table title"} y={-23} height={22} fontSize={15} fontStyle="bold" fill="#334155" width={xAcc} wrap="none" ellipsis onClick={()=>editCaption(obj)} onTap={()=>editCaption(obj)}/>
                     {obj.cells[0]?.some(c=>c.sum) && obj.cells[0].map((cell,ci)=>
                       <Group key={"total"+ci} x={colXs[ci]} y={yAcc} listening={false}>
                         <Rect width={obj.colWidths[ci]} height={36} fill="#eef2ff" stroke="#c7d2fe"/>
@@ -1540,7 +1652,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                           <Rect
                             key={`col-sel-${ci}`}
                             x={colXs[ci]}
-                            y={obj.caption?-38:-12}
+                            y={-38}
                             width={w}
                             height={12}
                             fill={highlightedCol === ci ? "#3b82f6" : "#e5e7eb"}
@@ -1600,9 +1712,9 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         </Stage>}
 
         {(editingTextId || editingCell) && (
-          <div className="absolute z-20 flex items-start gap-1" style={{ left: Math.max(0,Math.min(editPos.x,size.width-260)), top: editPos.y, maxWidth:"100%" }}>
+          <div className="absolute z-20 overflow-hidden rounded-sm outline-2 outline-blue-500" style={{left:editPos.x+4,top:editPos.y+4,width,height,background:bg}}>
             <textarea
-              autoFocus aria-label="Edit note content" ref={textEditRef}
+              data-inline-editor aria-label="Edit note content" ref={textEditRef}
               value={editingValue}
               onChange={(e) => setEditingValue(e.target.value)}
               onBlur={() => (editingCell ? finishCellEdit() : finishTextEdit())}
@@ -1615,22 +1727,16 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                 }
                 if (e.key === "Escape") {
                   if (editingCell) setEditingCell(null);
-                  else { pendingText.current=null; setEditingTextId(null); }
+                  else { setTool("select"); pendingText.current=null; setEditingTextId(null); }
                 }
               }}
-              className="border-2 border-blue-500 rounded px-2 py-1 bg-white text-black shadow-lg outline-none resize-none"
-              style={{ minWidth: 0, width: Math.min(340,Math.max(120,size.width-editPos.x-48)), fontSize: Math.max(editPos.fontSize, 18), lineHeight: 1.3, color: "#111827", caretColor: "#111827" }}
-              placeholder="Type here…"
+              rows={1} wrap={editingCell||active?.type==="text"?"off":"soft"}
+              className="block border-0 outline-none resize-none bg-transparent rounded-none"
+              style={{width:width/scale,height:height/scale,transform:"scale("+scale+")",transformOrigin:"top left",
+                fontSize:font/scale,fontFamily:"Arial, sans-serif",fontWeight:bold?700:400,lineHeight:1.05,
+                padding:cell?(bold?"8px 6px":"10px 6px"):"0",color,caretColor:color}}
             />
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setEditingValue("")}
-              className="shrink-0 w-7 h-7 rounded-full bg-zinc-200 hover:bg-zinc-300 text-zinc-700 flex items-center justify-center text-sm font-bold"
-              title="Clear"
-            >
-              ×
-            </button>
+
           </div>
         )}
       </div>
