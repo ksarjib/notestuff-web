@@ -1,4 +1,5 @@
 "use client";
+import {noteLink} from "../lib/products";
 import Discussion from "./NoteCallPanel";
 import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, useCallback } from "react";
@@ -923,7 +924,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const getShareLink = (mode: "read" | "write" = shareAccess) => {
     if (!currentNoteId) return "";
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return `${origin}${isDemo?"/demo":"/"}?note=${currentNoteId}&access=${mode}`;
+    return origin+noteLink(typeof window==="undefined"?"/":window.location.pathname,currentNoteId,mode);
   };
 
   const copyShareLink = async () => {

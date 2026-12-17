@@ -2,7 +2,7 @@
 // Run: node tests/regression.mjs
 import { readFileSync } from "fs";
 
-const page = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+const page = readFileSync(new URL("../components/Workspace.tsx", import.meta.url), "utf8");
 const canvas = readFileSync(new URL("../components/Canvas.tsx", import.meta.url), "utf8");
 
 const checks = [
@@ -17,7 +17,7 @@ const checks = [
   ["undo/redo", canvas.includes("const undo") && canvas.includes("const redo")],
   ["share access", canvas.includes("Read-only") && canvas.includes("Can edit")],
   ["realtime chat", canvas.includes("useNoteChat")],
-  ["auto-save", canvas.includes("loadedNoteId")],
+  ["auto-save", canvas.includes("useCanvasSync(") && canvas.includes("sync.current")],
 ];
 
 let failed = 0;

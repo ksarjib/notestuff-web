@@ -40,7 +40,7 @@ function Email({email,pending,refresh}:{email:string;pending:string;refresh:()=>
    if(target===email.toLowerCase()){say("Enter a different address.");return}
    work(true);say("");
    try{
-     const {error}=await supabase.auth.updateUser({email:target},{emailRedirectTo:window.location.origin});
+     const {error}=await supabase.auth.updateUser({email:target},{emailRedirectTo:window.location.origin+window.location.pathname});
      if(error){say(error.message);return}
      select(email);sent(target);enter("");say(isDemo?"Demo only. Use 123456 for both addresses. No email was sent.":"Check both inboxes for verification instructions.");
    }finally{work(false)}
