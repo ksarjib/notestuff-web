@@ -1762,9 +1762,9 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
       {/* Invite modal */}
       {showInvite && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowInvite(false)}>
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+          <div className="bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-5 w-full max-w-md max-h-[90dvh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-semibold mb-1">Share & collaborate</h2>
-            <p className="text-sm text-zinc-500 mb-4">Choose access, then share the link or invite by email. Collaborators can chat below the canvas and see changes in real time.</p>
+            <p className="text-sm text-zinc-600 dark:text-zinc-300 mb-4">Choose access, then share the link or invite by email. Collaborators can chat below the canvas and see changes in real time.</p>
 
             <div className="mb-4">
               <label className="block text-xs font-medium mb-1">Access</label>
@@ -1775,15 +1775,14 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             </div>
 
             <div className="mb-4">
-              <label className="block text-xs font-medium mb-1">Shareable link ({shareAccess === "write" ? "can edit" : "read-only"})</label>
-              <div className="flex gap-2">
-                <input
-                  readOnly
+              <label htmlFor="note-share-url" className="block text-xs font-medium mb-1">Shareable link ({shareAccess === "write" ? "can edit" : "read-only"})</label>
+              <div className="flex flex-col gap-2">
+                <textarea id="note-share-url" readOnly rows={3} spellCheck={false}
                   value={getShareLink() || "Save the note first"}
-                  onFocus={(e) => e.target.select()}
-                  className="flex-1 px-3 py-2 border rounded-lg text-sm bg-zinc-50 dark:bg-zinc-950 text-black"
+                  onFocus={e=>e.currentTarget.select()}
+                  className="block w-full resize-none break-all rounded-xl border border-zinc-300 bg-zinc-50 text-zinc-900 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-50 px-3 py-2 text-base leading-5 focus:outline-indigo-500"
                 />
-                <button onClick={copyShareLink} className="px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700">
+                <button onClick={copyShareLink} disabled={!currentNoteId} className="disabled:opacity-50 px-3 py-3 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700">
                   {shareCopied ? "Copied!" : "Copy link"}
                 </button>
               </div>
