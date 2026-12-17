@@ -231,7 +231,11 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const [collaborators, setCollaborators] = useState<string[]>([]);
   const [chatOpen, setChatOpen] = useState(false);
   const [access, setAccess] = useState<"owner" | "read" | "write">("owner");
-  const [shareAccess, setShareAccess] = useState<"read" | "write">("write");
+  const [shareAccess, setShareAccess] = useState<"read" | "write">("read");
+  const [linkGrant,setLinkGrant]=useState<{mode:string;url:string}|null>(null);
+  const [joinError,setJoinError]=useState("");
+  const [sending,setSending]=useState(false);
+  const [linkVersion,renew]=useState(0);
   const [authorized, setAuthorized] = useState(false);
   const [ready, setReady] = useState(false);
   const writable = access !== "read";
@@ -293,7 +297,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
       ro.disconnect();
       window.removeEventListener("resize", updateSize);
     };
-  }, [mounted]);
+  }, [mounted,authorized]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -921,92 +925,50 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     }
   };
 
-  const getShareLink = (mode: "read" | "write" = shareAccess) => {
-    if (!currentNoteId) return "";
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return origin+noteLink(typeof window==="undefined"?"/":window.location.pathname,currentNoteId,mode);
+  const getShareLink=()=>linkGrant?.mode===shareAccess?linkGrant.url:"";
+  useEffect(()=>{
+    if(!showInvite||!currentNoteId||!authorized||access!=="owner")return;
+    let stopped=false;
+    setLinkGrant(null);setShareCopied(false);setInviteStatus("");
+    const base=location.origin+noteLink(location.pathname,currentNoteId);
+    if(isDemo){setLinkGrant({mode:shareAccess,url:base+"&access="+shareAccess});return}
+    void supabase.rpc("ns_issue_link",{nid:currentNoteId,mode:shareAccess}).then(({data,error})=>{
+      if(stopped)return;
+      if(error||!data)setInviteStatus("Could not create link. Please retry.");
+      else setLinkGrant({mode:shareAccess,url:base+"#invite="+encodeURIComponent(data)});
+    });
+    return ()=>{stopped=true};
+  },[currentNoteId,authorized,access,showInvite,shareAccess,linkVersion]);
+
+  const copyShareLink=async()=>{
+    const link=getShareLink();
+    if(!link)return;
+    try{await navigator.clipboard.writeText(link);setShareCopied(true);setTimeout(()=>setShareCopied(false),2500)}
+    catch{setInviteStatus("Select the link above and copy it manually.")}
   };
-
-  const copyShareLink = async () => {
-    const link = getShareLink();
-    if (!link) {
-      setInviteStatus("Save the note first to generate a share link.");
-      return;
+  const disableLinks=async()=>{
+    if(!currentNoteId||!confirm("Disable all outstanding links for this note? Existing members keep their access."))return;
+    if(!isDemo){
+      const {error}=await supabase.rpc("ns_disable_links",{nid:currentNoteId});
+      if(error){setInviteStatus("Could not disable links.");return}
     }
-    try {
-      await navigator.clipboard.writeText(link);
-      setShareCopied(true);
-      setTimeout(() => setShareCopied(false), 2000);
-    } catch {
-      setInviteStatus("Could not copy. Select and copy the link manually.");
-    }
+    setLinkGrant(null);setShowInvite(false);
+    alert("Outstanding links disabled. Reopen Invite to create a fresh link.");
   };
-
-  const handleInvite = async () => {
-    const email = inviteEmail.trim();
-    if (!email) return;
-    if (!currentNoteId) {
-      setInviteStatus("Save the note first, then invite.");
-      return;
-    }
-    const link = getShareLink();
-    if(isDemo){setInviteStatus("Simulated invite saved. No email sent. Shared demo links open the original example.");setInviteEmail("");setChatOpen(true);setCollaborators(prev=>[...new Set([...prev,email])]);return}
-    setInviteStatus("Sending invite…");
-
-    if (userId) {
-      const row = {
-        note_id: currentNoteId,
-        invited_email: email,
-        invited_by: userId,
-        access: shareAccess,
-      };
-      // share_link is optional until migration 007 is applied
-      const withLink = await supabase.from("note_invites").insert({ ...row, share_link: link });
-      if (withLink.error) {
-        await supabase.from("note_invites").insert(row);
-      }
-    }
-
-    // Send email automatically via Edge Function
-    let emailOk = false;
-    let emailErr = "";
-    try {
-      const { data, error } = await supabase.functions.invoke("send-invite", {
-        body: { email, link, noteTitle: title || "a note", invitedBy: userId?.slice(0, 8) || "Someone", access: shareAccess },
-      });
-      if (error) {
-        emailErr = error.message || "Function error";
-      } else if (data?.error) {
-        emailErr = typeof data.error === "string" ? data.error : JSON.stringify(data.error);
-      } else if (data?.ok) {
-        emailOk = true;
-      } else {
-        emailErr = "Unexpected response";
-      }
-    } catch (e: any) {
-      emailErr = e?.message || "Could not reach send-invite";
-    }
-
-    if (!collaborators.includes(email)) setCollaborators((prev) => [...prev, email]);
-    setInviteEmail("");
-    setChatOpen(true);
-
-    if (!emailOk) {
-      const hint = emailErr.includes("404") || emailErr.includes("not found") || emailErr.includes("Failed to send")
-        ? " Deploy the send-invite function and set RESEND_API_KEY."
-        : "";
-      setInviteStatus(`Invite saved. Email not sent: ${emailErr}.${hint}`);
-      setMessages((prev) => [
-        ...prev,
-        { id: crypto.randomUUID(), from: "System", text: `Invite saved for ${email}. Email failed (${emailErr}). Link: ${link}`, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
-      ]);
-    } else {
-      setInviteStatus(`Invite emailed to ${email}.`);
-      setMessages((prev) => [
-        ...prev,
-        { id: crypto.randomUUID(), from: "System", text: `Invite emailed to ${email}.`, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) },
-      ]);
-    }
+  const handleInvite=async()=>{
+    const email=inviteEmail.trim();
+    if(!email||!currentNoteId||sending)return;
+    if(isDemo){setInviteStatus("Demo only. No email sent.");setInviteEmail("");return}
+    setSending(true);setInviteStatus("Sending invitation…");
+    try{
+      const {data:secret,error}=await supabase.rpc("ns_issue_link",{nid:currentNoteId,mode:shareAccess,destination:email});
+      if(error||!secret){setInviteStatus(error?.message||"Could not create invitation.");return}
+      const result=await supabase.functions.invoke("send-invite",{body:{nid:currentNoteId,secret}});
+      if(result.error||!result.data?.ok){setInviteStatus("Email was not sent. Retry or copy the shareable link.");return}
+      setInviteEmail("");setInviteStatus("Invitation emailed to "+email);
+      setCollaborators(prev=>[...new Set([...prev,email])]);setChatOpen(true);
+    }catch{setInviteStatus("Could not send invitation. Please retry.")}
+    finally{setSending(false)}
   };
 
   const sendChat = async () => {
@@ -1047,43 +1009,33 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const objectsRef = useRef(objects);
   useEffect(() => { objectsRef.current = objects; }, [objects]);
 
-  // Resolve access (owner / read / write) and register collaborator from share link
-  useEffect(() => {
-    if (!currentNoteId || !userId) return;
-    let cancelled = false;
-    (async () => {
-      const { data: note } = await supabase.from("notes").select("user_id").eq("id", currentNoteId).single();
-      if (cancelled) return;
-      if (note?.user_id === userId) {
-        setAccess("owner");
-        setAuthorized(true);
-        return;
+  // Only the server can establish a membership or select a role.
+  useEffect(()=>{
+    if(!currentNoteId||!userId)return;
+    let cancelled=false;
+    async function open(){
+      if(isDemo){setAccess("owner");setAuthorized(true);return}
+      const url=new URL(location.href);
+      const secret=url.searchParams.get("note")===currentNoteId?new URLSearchParams(url.hash.slice(1)).get("invite"):null;
+      const {data,error}=await supabase.rpc("ns_open_note",{nid:currentNoteId,secret});
+      if(cancelled)return;
+      if(error||!["owner","read","write"].includes(data)){
+        setJoinError("Could not open this note. Check your account or ask the owner for a fresh invitation.");return;
       }
-      const params = new URLSearchParams(window.location.search);
-      const requested = params.get("access") === "write" ? "write" : "read";
-      const { data: existing } = await supabase.from("note_collaborators").select("access").eq("note_id", currentNoteId).eq("user_id", userId).maybeSingle();
-      if (cancelled) return;
-      if (existing?.access) {
-        setAccess(existing.access === "write" ? "write" : "read");
-      } else {
-        const { error } = await supabase.from("note_collaborators").insert({
-          note_id: currentNoteId,
-          user_id: userId,
-          access: requested,
-        });
-        if (cancelled) return;
-        if (error) { setSaveStatus("error"); setSaveError(error.message); return; }
-        setAccess(requested);
+      if(secret){
+        const current=new URL(location.href);
+        if(current.hash===url.hash){current.hash="";window.history.replaceState(window.history.state,"",current)}
       }
-      setAuthorized(true);
-    })();
-    return () => { cancelled = true; };
-  }, [currentNoteId, userId]);
+      setAccess(data);setAuthorized(true);
+    }
+    void open().catch(()=>{if(!cancelled)setJoinError("Connection failed. Reload to try again.")});
+    return ()=>{cancelled=true};
+  },[currentNoteId,userId]);
 
   // Presence: track who is viewing
 
   useEffect(() => {
-    if (!currentNoteId || !userId) return;
+    if (!authorized || !currentNoteId || !userId) return;
     const channel = supabase.channel(`presence:${currentNoteId}`, {
       config: { presence: { key: userId } },
     });
@@ -1100,7 +1052,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         }
       });
     return () => { supabase.removeChannel(channel); };
-  }, [currentNoteId, userId]);
+  }, [authorized,currentNoteId, userId]);
 
   useEffect(() => {
     if (!leave) return;
@@ -1367,6 +1319,8 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     const paper=objects.find(o=>o.id==="canvas-background");
     if(paper&&paper.type==="rect")bg=paper.fill;
   }
+  if(currentNoteId&&!authorized)return <div role="status" className="p-6 text-sm">{joinError||"Checking note access…"}</div>;
+
   return (
     <div data-note-editor className="flex flex-col h-full min-h-0 overflow-clip min-w-0 overscroll-contain [&_input:focus]:outline-blue-500 [&_textarea:not([data-inline-editor]):focus]:outline-blue-500">
       <style>{`@media (pointer:coarse){[class~="group/shell"]:has([data-note-editor]) :is(input,textarea,select):not([data-inline-editor]){font-size:16px!important}}`}</style>
@@ -1522,7 +1476,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
           <button className="p-2 lg:hidden text-lg" aria-label="More note actions" aria-expanded={moreActions} onClick={()=>setMoreActions(!moreActions)}>•••</button>
         </div>
         <div className={(moreActions?"flex":"hidden")+" col-span-2 order-last overflow-x-auto [&>*]:shrink-0 gap-2 justify-around lg:flex"}>
-          <button title="Invite" onClick={() => setShowInvite(true)} className="p-2 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300">
+          <button disabled={!authorized||access!=="owner"} title="Invite" onClick={() => {setLinkGrant(null);setShowInvite(true)}} className="p-2 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300">
             <Users size={18} /><span className="text-xs lg:hidden">Invite</span>
           </button>
 
@@ -1941,14 +1895,15 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             </div>
 
             <div className="mb-4">
+              <p className="text-xs mb-2">Anyone signed in with this link can join for 7 days. Existing members keep their assigned role. Email invitations require the matching verified address.</p>
               <label htmlFor="note-share-url" className="block text-xs font-medium mb-1">Shareable link ({shareAccess === "write" ? "can edit" : "read-only"})</label>
               <div className="flex flex-col gap-2">
                 <textarea id="note-share-url" readOnly rows={3} spellCheck={false}
-                  value={getShareLink() || "Save the note first"}
+                  value={getShareLink() || "Preparing a secure link…"}
                   onFocus={e=>e.currentTarget.select()}
                   className="block w-full resize-none break-all rounded-xl border border-zinc-300 bg-zinc-50 text-zinc-900 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-50 px-3 py-2 text-base leading-5 focus:outline-indigo-500"
                 />
-                <button onClick={copyShareLink} disabled={!currentNoteId} className="disabled:opacity-50 px-3 py-3 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700">
+                <button onClick={copyShareLink} disabled={!getShareLink()} className="disabled:opacity-50 px-3 py-3 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700">
                   {shareCopied ? "Copied!" : "Copy link"}
                 </button>
               </div>
@@ -1964,11 +1919,13 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                   placeholder="friend@example.com"
                   className="flex-1 px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
                 />
-                <button onClick={handleInvite} className="px-3 py-2 rounded-lg bg-purple-600 text-white text-sm font-medium hover:bg-purple-700">
+                <button onClick={handleInvite} disabled={sending} className="px-3 py-2 rounded-lg bg-purple-600 text-white text-sm font-medium hover:bg-purple-700">
                   Send email
                 </button>
               </div>
-              {inviteStatus && <p className="text-xs text-emerald-600 mt-2">{inviteStatus}</p>}
+              <button className="py-2 text-xs text-red-500" onClick={disableLinks}>Disable all outstanding links</button>
+              {!getShareLink()&&inviteStatus&&<button className="ml-3 text-sm" onClick={()=>renew(v=>v+1)}>Retry</button>}
+              {inviteStatus && <p role="status" className="text-xs mt-2">{inviteStatus}</p>}
               <p className="text-xs text-zinc-400 mt-2">{isDemo?"Demo invitation only. No email will be sent.":"Sends the invite email automatically."}</p>
             </div>
 

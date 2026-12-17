@@ -1,59 +1,31 @@
-// Supabase Edge Function: send collaboration invite via Supabase's built-in mailer
-// Uses auth.admin.inviteUserByEmail — no Resend / custom SMTP required.
-// Deploy: supabase functions deploy send-invite
-
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Content-Type": "application/json",
-};
-
-serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: cors });
-  }
-
-  try {
-    const { email, link, noteTitle } = await req.json();
-    if (!email || !link) {
-      return new Response(JSON.stringify({ error: "email and link required" }), { status: 400, headers: cors });
-    }
-
-    const admin = createClient(SUPABASE_URL, SERVICE_ROLE, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    });
-
-    // Sends the Auth "Invite user" email through Supabase's default mailer.
-    // redirectTo lands them on the shared note after they accept.
-    const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
-      redirectTo: link,
-      data: { note_title: noteTitle || "a note", share_link: link },
-    });
-
-    if (error) {
-      // If the user already exists, invite fails — fall back to a magic link
-      // so they still get an email with the note link.
-      if (error.message?.toLowerCase().includes("already") || error.status === 422) {
-        const { error: otpError } = await admin.auth.signInWithOtp({
-          email,
-          options: { emailRedirectTo: link, data: { note_title: noteTitle || "a note" } },
-        });
-        if (otpError) {
-          return new Response(JSON.stringify({ error: otpError.message }), { status: 400, headers: cors });
-        }
-        return new Response(JSON.stringify({ ok: true, method: "magiclink" }), { headers: cors });
-      }
-      return new Response(JSON.stringify({ error: error.message }), { status: 400, headers: cors });
-    }
-
-    return new Response(JSON.stringify({ ok: true, method: "invite", user: data.user?.id }), { headers: cors });
-  } catch (e) {
-    return new Response(JSON.stringify({ error: String(e) }), { status: 500, headers: cors });
-  }
+import {createClient} from "https://esm.sh/@supabase/supabase-js@2";
+const headers={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Content-Type":"application/json"};
+const reply=(status:number,body:object)=>new Response(JSON.stringify(body),{status,headers});
+Deno.serve(async req=>{
+ if(req.method==="OPTIONS")return new Response("ok",{headers});
+ if(req.method!=="POST")return reply(405,{error:"POST required"});
+ const key=Deno.env.get("RESEND_API_KEY");
+ if(!key)return reply(503,{error:"Email delivery unavailable"});
+ try{
+  const auth=req.headers.get("Authorization")||"";
+  const client=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_ANON_KEY")!,{
+   global:{headers:{Authorization:auth}},auth:{persistSession:false,autoRefreshToken:false}
+  });
+  const {nid,secret}=await req.json();
+  const valid=(s:unknown)=>typeof s==="string"&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(s);
+  if(!valid(nid)||!valid(secret))return reply(400,{error:"A new invitation is required"});
+  const {data,error}=await client.rpc("ns_dispatch_invite",{nid,secret});
+  if(error||!data)return reply(403,{error:"Invitation unavailable"});
+  const url=new URL("/notes",Deno.env.get("NOTESTUFF_SITE_URL")||"https://notestuff-preview.vercel.app");
+  url.searchParams.set("note",nid);
+  url.hash="invite="+secret;
+  const title=String(data.title||"Untitled note").replace(/[\r\n]/g," ").slice(0,120);
+  const result=await fetch("https://api.resend.com/emails",{
+    method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
+    body:JSON.stringify({from:Deno.env.get("FROM_EMAIL")||"NoteStuff <onboarding@resend.dev>",to:[data.recipient],
+     subject:"NoteStuff invitation · "+title,
+     text:"You are invited to "+(data.permission==="write"?"edit":"view")+" a note in NoteStuff. Sign in with this verified email address within 7 days. Existing permissions stay the same.\n\n"+url.href})
+  });
+  return result.ok?reply(200,{ok:true}):reply(502,{error:"Email delivery failed"});
+ }catch{return reply(400,{error:"Unable to send invitation"})}
 });

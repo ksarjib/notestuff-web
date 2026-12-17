@@ -213,7 +213,7 @@ export default function Workspace({product}:{product:Product}) {
     if(!resolved)return;
     if(space!=="notes"||view!=="canvas"||!currentNoteId){
       const url=new URL(window.location.href);
-      if(url.searchParams.has("note")){url.searchParams.delete("note");url.searchParams.delete("access");history.replaceState(history.state,"",url)}
+      if(url.searchParams.has("note")){url.searchParams.delete("note");url.searchParams.delete("access");if(url.hash.startsWith("#invite="))url.hash="";history.replaceState(history.state,"",url)}
       return;
     }
     if (currentNoteId) {
@@ -221,6 +221,7 @@ export default function Workspace({product}:{product:Product}) {
       const url = new URL(window.location.href);
       if (url.searchParams.get("note") !== currentNoteId) {
         url.searchParams.set("note", currentNoteId);
+        if(url.hash.startsWith("#invite="))url.hash="";url.searchParams.delete("access");
         window.history.replaceState(window.history.state, "", url.toString());
       }
     }
@@ -273,7 +274,7 @@ export default function Workspace({product}:{product:Product}) {
     setResolved(true);
     const params = new URLSearchParams(window.location.search);
     const noteId = params.get("note");
-    if(journalOnly&&noteId){location.replace(noteLink("/myday"+(isDemo?"/demo":""),noteId,params.get("access")==="write"?"write":"read"));return}
+    if(journalOnly&&noteId){location.replace(noteLink("/myday"+(isDemo?"/demo":""),noteId,params.get("access")==="write"?"write":"read")+(location.hash.startsWith("#invite=")?location.hash:""));return}
     const openId=noteId;
     if (openId) {
       setCurrentNoteId(openId);
