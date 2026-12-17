@@ -32,3 +32,10 @@ Run npm run test:regression and npm test -- tests/products.test.ts. Test builds 
 ## Rollback
 
 Keep / and /demo available throughout the rollout. If either new app fails, direct users back to those URLs and redeploy the baseline revision. Revert only split changes when later work exists. No database rollback is needed for this release. A code rollback does not reverse user edits. Keep the combined app until user acceptance and successful authenticated checks.
+
+## Verification log · 17 December 2026
+
+- Extracted Notes library loading and tagging, My Day history and stories, and Social loading, playback and reactions into product modules. The common shell still coordinates identity, routing and cross-app sharing.
+- Ran tests/split-roles.sql with assertions enabled in a single rolled-back transaction. Three temporary identities exercised assigned reader and editor access, nonmember visibility, shared chat, call signaling, accepted versus pending friendship, private journal visibility and soft deletion. An independent note survived the journal deletion. This does not test a live media stream.
+- Release gate for new invitations — the current first-join flow takes the requested role from the link, and the membership insertion policy permits self-enrollment. Assigned reader restrictions passed. Do not treat an unsigned read-only link as an enforceable access boundary for a new recipient. Require server-issued grants bound to the note and role, keep existing memberships, and plan the transition for unclaimed links before independent rollout.
+- Still required — concurrent editing on two devices, real call audio, transcription, private email delivery, permission migration and independent hosting approval. Keep the combined fallback available.

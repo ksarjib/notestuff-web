@@ -1,15 +1,17 @@
 "use client";
 import dynamic from "next/dynamic";
-
+import {useLibrary} from "@/lib/notes/useLibrary";
+import {useSocialFeed} from "@/lib/myday/useSocialFeed";
+import {useHistory} from "@/lib/myday/useHistory";
 import {useBack,dismissLayer,useBrowserBack} from "../lib/useBack";
 import Discussion from "@/components/Discussion";
-import { decode } from "@/lib/thread";
+
 import {unpack,publicMedia,hasPublicContent,currentMedia,historyOf,archiveDay,type Version} from "@/lib/day";
 import PostSearch from "@/components/PostSearch";
 import {matches,initialFilter,localDay} from "@/lib/postSearch";
 const Postcard=dynamic(()=>import("@/components/Postcard"));
 const Studio=dynamic(()=>import("@/components/Postcard").then(m=>m.Studio));
-import { groupPosts } from "@/lib/groupPosts";
+
 import type { Seed } from "@/lib/templates";
 const TemplatePicker=dynamic(()=>import("@/components/TemplatePicker"));
 const NoteTree=dynamic(()=>import("@/components/NoteTree"));
@@ -25,7 +27,6 @@ const Canvas=dynamic(()=>import("@/components/Canvas"),{ssr:false,loading:()=> <
 import { Menu, X, LogOut, Download, Trash2, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
 import {supabase,isDemo} from "@/lib/supabase";
 
-type NoteSummary = Summary;
 type Space = "notes" | "myday" | "social";
 
 export default function Workspace({product}:{product:Product}) {
@@ -61,8 +62,7 @@ export default function Workspace({product}:{product:Product}) {
   const [user, setUser] = useState("");
   const [userId, setUserId] = useState<string | null>(null);
   const [categoryFilter,chooseCategory]=useState<Category|null>(null);
-  const [notes, setNotes] = useState<NoteSummary[]>([]);
-  const [notesLoading, setNotesLoading] = useState(false);
+
   const [view, setView] = useState<"canvas" | "notes">("notes");
   const [space, setSpace] = useState<Space>(brand.home);
   const [currentNoteId, setCurrentNoteId] = useState<string | null>(null);
@@ -94,7 +94,14 @@ export default function Workspace({product}:{product:Product}) {
     const timer=window.setTimeout(()=>setProfileSavedAt(0),3000);
     return ()=>window.clearTimeout(timer);
   },[profileSavedAt]);
-  const [socialPosts, setSocialPosts] = useState<any[]>([]);
+  const dayQueue=useRef(Promise.resolve());
+  const [dayStatus,dayMessage]=useState("");
+  const {notes,setNotes,notesLoading,loadNotesList,addTagToNote}=useLibrary(userId,journalOnly);
+  const {myDayHistory,setMyDayHistory,loadMyDayHistory,story,setStory,storyLoading,generateStory}
+    =useHistory(notesOnly?null:userId,dayMessage);
+  const {socialPosts,setSocialPosts,feedBox,audiblePost,socialLoading,openComments,setOpenComments,
+    likedPosts,feedFilter,filterFeed,limitFeed,hasMore,feedError,loadSocialFeed,toggleLike}
+    =useSocialFeed(notesOnly?null:userId,space==="social",dayQueue);
   const [avatars,setAvatars]=useState<Record<string,string|null>>({});
   const authorIds=Array.from(new Set([userId,...socialPosts.map(post=>post.user_id)].filter(Boolean))).sort().join(",");
   useEffect(()=>{
@@ -112,62 +119,19 @@ export default function Workspace({product}:{product:Product}) {
   const [showShareConfirm, setShowShareConfirm] = useState(false);
   const [postcardTemplate, setPostcardTemplate] = useState<string>("cool");
   const [dayImage, setDayImage] = useState<string | null>(null);
-  const feedBox=useRef<HTMLDivElement>(null);
-  const [audiblePost,setAudiblePost]=useState<string|null>(null);
-  useEffect(()=>{
-    const box=feedBox.current;
-    if(space!=="social"||!box){setAudiblePost(null);return}
-    let frame=0;
-    const measure=()=>{
-      frame=0;
-      const bounds=box.getBoundingClientRect();
-      let best=0,selected:string|null=null;
-      if(!document.hidden){
-        for(const node of box.querySelectorAll<HTMLElement>("[data-feed-post]")){
-          const rect=node.getBoundingClientRect();
-          const visible=Math.min(rect.bottom,bounds.bottom)-Math.max(rect.top,bounds.top);
-          if(visible>best && visible>=Math.min(rect.height,bounds.height)*0.35){
-            best=visible;
-            selected=node.dataset.feedPost??null;
-          }
-        }
-      }
-      setAudiblePost(selected);
-    };
-    const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure)};
-    const visibility=()=>{if(document.hidden)setAudiblePost(null);else schedule()};
-    const observer=new ResizeObserver(schedule);
-    observer.observe(box);
-    box.querySelectorAll("[data-feed-post]").forEach(node=>observer.observe(node));
-    box.addEventListener("scroll",schedule,{passive:true});
-    document.addEventListener("visibilitychange",visibility);
-    schedule();
-    return ()=>{
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      box.removeEventListener("scroll",schedule);
-      document.removeEventListener("visibilitychange",visibility);
-    };
-  },[space,socialPosts]);
-  const [socialLoading, setSocialLoading] = useState(false);
-  const [openComments, setOpenComments] = useState<string | null>(null);
-  const [likedPosts, setLikedPosts] = useState<Set<string>>(new Set());
+
   // Keep the cached shell deterministic. Resolve today's date only in the browser.
   const [pastFilter,filterPast]=useState<ReturnType<typeof initialFilter>>({query:"",period:"all",date:""});
-  const [feedFilter,filterFeed]=useState<ReturnType<typeof initialFilter>>({query:"",period:"all",date:""});
+
   useEffect(()=>{
     const today=initialFilter();
     filterPast(today);
     filterFeed(today);
   },[]);
-  const [feedLimit,limitFeed]=useState(50);
-  const [hasMore,moreFeed]=useState(false);
-  const searchRef=useRef({filter:feedFilter,limit:feedLimit});
-  searchRef.current={filter:feedFilter,limit:feedLimit};
 
   const [snack,notify]=useState(0);
   useEffect(()=>{if(!snack)return;const t=setTimeout(()=>notify(0),2600);return()=>clearTimeout(t)},[snack]);
-  const [myDayHistory, setMyDayHistory] = useState<any[]>([]);
+
   const past=myDayHistory.filter(h=>matches(pastFilter,h.date,[h.note,h.template,h.mood]));
   const [viewingHistory, setViewingHistory] = useState<any | null>(null);
   const [newTag, setNewTag] = useState("");
@@ -177,7 +141,7 @@ export default function Workspace({product}:{product:Product}) {
   const jumpDate=useRef("");
   const dayTop=useRef<HTMLDivElement>(null);
   const [dayDate,setDayDate]=useState("");
-  const [dayStatus,dayMessage]=useState("");
+
   const dayRevision=useRef(0);
   const [today,setToday]=useState("");
   const [hasDraft,draftFound]=useState(false);
@@ -192,8 +156,6 @@ export default function Workspace({product}:{product:Product}) {
     window.addEventListener("focus",refresh);
     return ()=>{clearInterval(timer);window.removeEventListener("focus",refresh)};
   },[space,view,userId]);
-  const [story, setStory] = useState("");
-  const [storyLoading, setStoryLoading] = useState(false);
 
   useEffect(() => {
     const checkSession = async () => {
@@ -266,7 +228,7 @@ export default function Workspace({product}:{product:Product}) {
 
   useEffect(() => {
     if (isLoggedIn && userId) {
-      if(!notesOnly)void loadSocialFeed();
+
       loadNotesList();
     }
   }, [isLoggedIn, userId]);
@@ -327,41 +289,7 @@ export default function Workspace({product}:{product:Product}) {
     }
   }, [isLoggedIn, userId]);
 
-  const loadNotesList = async () => {
-    if (!userId) return;
-    setNotesLoading(true);
-    const rows:Summary[]=[];
-    let fields=journalOnly?"id,title,updated_at":"id,title,updated_at,tags,first:canvas_data->0->>type,caption:canvas_data->0->>caption,check:canvas_data->0->cells->0->0->>checkbox,second:canvas_data->1->>type,third:canvas_data->2->>type";
-    for(let start=0;;start+=500){
-      const page=()=>supabase.from("notes").select(fields).eq("user_id",userId).order("updated_at",{ascending:false}).order("id").range(start,start+499);
-      let result=await page();
-      if(result.error && !start){
-        fields="id,title,updated_at,tags";
-        result=await page();
-        if(result.error){fields="id,title,updated_at";result=await page()}
-      }
-      if(result.error||!result.data){alert("Cannot load My Notes. "+result.error?.message);setNotesLoading(false);return}
-      rows.push(...(result.data as unknown as Summary[]));
-      if(result.data.length<500)break;
-    }
-    setNotes(rows);
-    setNotesLoading(false);
-  };
-
   const getToday = () => localDay();
-
-  const loadMyDayHistory = async () => {
-    if (!userId) return;
-    const rows: Array<{id:string;date:string;note:string|null;template:string|null;mood:string|null}>=[];
-    for(let start=0;;start+=500){
-      const {data,error}=await supabase.from("my_day_posts").select("id,date,note,template,mood").eq("user_id",userId)
-       .order("date",{ascending:false}).order("id").range(start,start+499);
-      if(error||!data){dayMessage(error?.message||"History unavailable");return}
-      rows.push(...data);
-      if(data.length<500)break;
-    }
-    setMyDayHistory(rows);
-  };
 
   const loadMyDay = async (date=getToday()) => {
     if (!userId) return;
@@ -383,9 +311,6 @@ export default function Workspace({product}:{product:Product}) {
     readyDay(true);
   };
 
-  const dayQueue = useRef(Promise.resolve());
-  const feedVersion = useRef(0);
-  const [feedError, setFeedError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const saveMyDay = (override?: Partial<{ mood: string; note: string; image: string | null; template: string; shared: boolean }>, explicit=false) => {
     if (!userId) return Promise.resolve();
@@ -483,98 +408,6 @@ export default function Workspace({product}:{product:Product}) {
     setPublishing(true);
     try { await saveMyDay({shared}); } finally { setPublishing(false); }
   };
-  const loadSocialFeed = async () => {
-    if(notesOnly)return;
-    const version = ++feedVersion.current;
-    setSocialLoading(true);
-    setFeedError("");
-    const {filter,limit}=searchRef.current;
-    const idsFound:string[]=[];
-    if(filter.query.trim()||filter.period!=="all"){
-      for(let start=0;idsFound.length<=limit;start+=500){
-        const part=await supabase.from("social_posts")
-          .select("id,title,created_at,day:content->>date,author:content->>author,note:content->>note,mood:content->>mood,design:content->>template" as string)
-          .order("created_at",{ascending:false}).order("id").range(start,start+499);
-        if(version!==feedVersion.current)return;
-        if(part.error||!part.data){setFeedError(part.error?.message||"Search unavailable");setSocialLoading(false);return}
-        const results = part.data as unknown as Array<{id:string;created_at:string;day?:string;title?:string;author?:string;note?:string;mood?:string;design?:string}>;
-        for(const row of results){
-          if(matches(filter,String(row.day||localDay(new Date(row.created_at))),[row.title,row.author,row.note,row.mood,row.design]))idsFound.push(row.id);
-        }
-        if(part.data.length<500)break;
-      }
-      if(!idsFound.length){setSocialPosts([]);moreFeed(false);setSocialLoading(false);return}
-    }
-    const request=supabase.from("social_posts").select("*").order("created_at",{ascending:false}).order("id").limit(limit+1);
-    const {data,error}=await (idsFound.length?request.in("id",idsFound.slice(0,limit+1)):request);
-    if (version !== feedVersion.current) return;
-    if (error || !data) { setFeedError(error?.message || "Feed unavailable"); setSocialLoading(false); return; }
-    moreFeed(data.length>limit);
-    const posts = groupPosts<any>(data.slice(0,limit));
-    setSocialPosts(posts);
-    setSocialLoading(false);
-    if (!posts.length) return;
-    const ids = posts.flatMap(p=>p.postIds);
-    const [likes, replies] = await Promise.all([
-      supabase.from("social_likes").select("post_id,user_id").in("post_id",ids),
-      supabase.from("social_comments").select("post_id,text").in("post_id",ids),
-    ]);
-    if (version !== feedVersion.current) return;
-    setLikedPosts(new Set<string>(posts.filter(p=>likes.data?.some(l=>l.user_id===userId && p.postIds.includes(l.post_id))).map(p=>p.id)));
-    setSocialPosts(posts.map(p=>({...p,
-      like_count:new Set(likes.data?.filter(l=>p.postIds.includes(l.post_id)).map(l=>l.user_id)).size,
-      comment_count:replies.data?.filter(r=>p.postIds.includes(r.post_id) && "body" in decode(r.text)).length || 0,
-    })));
-  };
-  useEffect(()=>{
-    if (space !== "social" || !userId) return;
-    feedVersion.current++;
-    const refresh = () => { if (!document.hidden) void loadSocialFeed(); };
-    let active=true;
-    void dayQueue.current.then(()=>{if(active)refresh()});
-    const channel = supabase.channel("feed:"+userId).on("postgres_changes",
-      {event:"*",schema:"public",table:"social_posts"},refresh).subscribe();
-    window.addEventListener("focus",refresh);
-    return ()=>{active=false;window.removeEventListener("focus",refresh);void supabase.removeChannel(channel);};
-  },[space,userId,feedFilter,feedLimit]);
-
-  const related = (id:string):string[] => socialPosts.find(p=>p.id===id)?.postIds ?? [id];
-  const toggleLike = async (postId: string) => {
-    if (!userId) return;
-    const already = likedPosts.has(postId);
-    if (already) {
-      const {error}=await supabase.from("social_likes").delete().in("post_id", related(postId)).eq("user_id", userId);
-      if(error) return alert(error.message);
-      setLikedPosts((s) => { const n = new Set(s); n.delete(postId); return n; });
-    } else {
-      const {error}=await supabase.from("social_likes").insert({ post_id: postId, user_id: userId });
-      if(error) return alert(error.message);
-      setLikedPosts((s) => new Set(s).add(postId));
-    }
-    loadSocialFeed();
-  };
-
-  const generateStory = async (period: "week" | "month") => {
-    if (!userId) return;
-    setStoryLoading(true);
-    const since = new Date();
-    since.setDate(since.getDate() - (period === "week" ? 7 : 30));
-    const sinceStr = since.toISOString().slice(0, 10);
-    const { data } = await supabase.from("my_day_posts").select("note,mood,date").eq("user_id", userId).gte("date", sinceStr).order("date");
-    const posts = data || [];
-    if (posts.length === 0) {
-      setStory("No My Day posts in this period yet.");
-      setStoryLoading(false);
-      return;
-    }
-    const moods = posts.map((p: any) => p.mood).filter(Boolean);
-    const notes = posts.map((p: any) => p.note).filter(Boolean);
-    const moodSummary = moods.length ? `You mostly felt ${[...new Set(moods)].join(", ")}.` : "";
-    const highlights = notes.slice(0, 5).map((n: string) => `“${n.slice(0, 80)}${n.length > 80 ? "…" : ""}”`).join(" ");
-    const text = `Over the last ${period === "week" ? "week" : "month"} you wrote ${posts.length} postcard${posts.length > 1 ? "s" : ""}. ${moodSummary} Highlights: ${highlights || "quiet days."}`;
-    setStory(text);
-    setStoryLoading(false);
-  };
 
   const saveNoteTitle = async () => {
     const next = saveTitle.trim() || "Untitled Note";
@@ -582,15 +415,6 @@ export default function Workspace({product}:{product:Product}) {
     if (!currentNoteId || !userId) return;
     const { error } = await supabase.from("notes").update({ title: next }).eq("id", currentNoteId);
     if (error) alert("Rename failed. " + error.message);
-  };
-
-  const addTagToNote = async (noteId: string, tag: string) => {
-    const note = notes.find((n) => n.id === noteId);
-    if (!note || !tag.trim()) return;
-    const tags = Array.from(new Set([...(note.tags || []), tag.trim()]));
-    const {error}=await supabase.from("notes").update({ tags }).eq("id", noteId);
-    if(error) alert(error.message);
-    loadNotesList();
   };
 
   const handleNewNote = async (title:string, items:Seed) => {
@@ -1158,7 +982,6 @@ export default function Workspace({product}:{product:Product}) {
                     </div>
                   </div>
                 )}
-
 
               </div>
             </div>
