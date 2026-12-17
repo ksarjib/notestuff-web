@@ -28,7 +28,9 @@ export function UsernameHint({value}:{value:string}){
  },[value]);
  return <p aria-live="polite" className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{hint||"Public username for friend searches"}</p>;
 }
-export default function Friends({me}:{me:string}){
+export default function Friends({me,changed}:{me:string;changed?:()=>void}){
+ const [notice,notify]=useState("");
+ useEffect(()=>{if(!notice)return;const t=setTimeout(()=>notify(""),4000);return ()=>clearTimeout(t)},[notice]);
  const [open,toggle]=useState(false);
  const [query,type]=useState("");
  const [links,update]=useState<Link[]>([]);
@@ -75,14 +77,24 @@ export default function Friends({me}:{me:string}){
  async function act(person:Person,edge?:Link,remove=false){
    if(busy)return;
    if(remove&&edge?.accepted&&!confirm("Remove @"+person.username+" from friends?"))return;
-   working(true);report("");
+   working(true);report("");notify("");
    try{
      const table=supabase.from("ns_friends");
      const result=await (!edge?table.insert({sender:me,recipient:person.id}):
        (remove?table.delete():table.update({accepted:true})).eq("sender",edge.sender)
        .eq("recipient",edge.recipient).eq("accepted",edge.accepted)).select("sender").single();
      if(result.error)report(result.error.code==="23505"?"A request already exists.":"Unable to change this friendship. Please try again.");
-   }finally{working(false);reload(n=>n+1)}
+     else{
+       if(!edge){
+         update(old=>[...old,{sender:me,recipient:person.id,accepted:false,from_user:{id:me,username:mine,avatar:null,bio:""},to_user:person}]);
+         notify("Friend request sent to @"+person.username);
+       }else{
+         update(old=>remove?old.filter(item=>item.sender!==edge.sender||item.recipient!==edge.recipient):old.map(item=>item.sender===edge.sender&&item.recipient===edge.recipient?{...item,accepted:true}:item));
+         notify(!remove?"You and @"+person.username+" are now friends.":edge.accepted?"Friend removed.":edge.sender===me?"Friend request canceled.":"Request declined.");
+         if(edge.accepted||!remove)changed?.();
+       }
+     }
+   }catch{report("Could not update this request. Try again.")}finally{working(false);reload(n=>n+1)}
  }
  const incoming=links.filter(e=>!e.accepted&&e.recipient===me);
  const sent=links.filter(e=>!e.accepted&&e.sender===me);
@@ -94,7 +106,7 @@ export default function Friends({me}:{me:string}){
    return <li key={p.id} className="flex items-center gap-2 py-2">
      <Avatar name={p.username} src={p.avatar} size="size-9"/>
      <span className="flex-1 min-w-0 break-all text-sm">@{p.username}{p.bio&&<span className="block break-words text-xs text-zinc-500 dark:text-zinc-400">{p.bio}</span>}</span>
-     {!edge?button("Add friend"):edge.accepted?button("Unfriend",true):edge.sender===me?button("Cancel",true):<>{button("Accept")}{button("Decline",true)}</>}
+     {!edge?button("Add friend"):edge.accepted?button("Unfriend",true):edge.sender===me?<span className="text-center"><span className="block text-xs text-indigo-600 dark:text-indigo-300 mb-1">Request sent</span>{button("Cancel request",true)}</span>:<>{button("Accept")}{button("Decline",true)}</>}
    </li>
  }
  function section(title:string,items:Link[]){
@@ -106,13 +118,14 @@ export default function Friends({me}:{me:string}){
     {incoming.length>0&&<span className="bg-indigo-600 text-white text-xs px-2 py-1 rounded-full">{incoming.length} pending</span>}
     <span className="ml-auto text-indigo-600 dark:text-indigo-300">Find friends</span><ChevronDown size={16} className={open?"rotate-180":""}/>
   </button>
+  <div role="status" aria-live="polite">{notice&&<div className="mx-3 mb-3 rounded-xl px-3 py-2 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100 text-sm break-words">✓ {notice}</div>}</div>
   {open&&<div className="px-3 pb-3">
     {mine&&<p className="text-xs mb-3 break-all">Your username is @{mine}</p>}
     <label className="flex items-center gap-2 bg-zinc-100 dark:bg-zinc-800 p-2.5 rounded-xl"><Search size={18}/><input type="search" aria-label="Search by username" autoCapitalize="none" autoCorrect="off" value={query} onChange={e=>{type(e.target.value);report("")}} className="bg-transparent min-w-0 flex-1 text-base" placeholder="Search by username"/></label>
     {offline?<button className="text-sm py-3" onClick={()=>reload(n=>n+1)}>Friends unavailable · Retry</button>:<>
       {error&&<p role="alert" className="text-sm text-red-500">{error}</p>}
       {term?<ul aria-live="polite">{results.map(row)}{!results.length&&<li className="pt-3 text-sm">{searching?"Searching…":searchError?"Search unavailable":term===mine?"That’s your username.":"No matching usernames"}</li>}</ul>:<>
-        {section("Requests",incoming)}{section("Friends",friends)}{section("Sent",sent)}
+        {section("Requests",incoming)}{section("Friends",friends)}{section("Sent requests",sent)}
         {!links.length&&<p className="text-sm pt-3">Search for a username to send your first request.</p>}
       </>}
     </>}
