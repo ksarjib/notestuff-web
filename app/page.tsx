@@ -14,6 +14,7 @@ import NoteTree from "@/components/NoteTree";
 import type {Category,Summary} from "@/lib/noteKinds";
 import Notebook from "@/components/Notebook";
 import { useState, useEffect, useRef } from "react";
+import Friends,{UsernameHint,checkHandle,normalize} from "@/components/Friends";
 import Canvas from "@/components/Canvas";
 import { Menu, X, LogOut, Download, Trash2, FolderOpen, ArrowLeft, StickyNote, Sun, Users, Settings, User, Heart, MessageCircle, Share2, Camera, Smile, Plus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -23,6 +24,17 @@ type Space = "notes" | "myday" | "social";
 
 export default function Home() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [friendsReady,enableFriends]=useState(false);
+  useEffect(()=>{
+    let current=true;
+    const probe=async()=>{
+      const {error}=await supabase.rpc("ns_available",{handle:""});
+      if(current&&!error)enableFriends(true);
+    };
+    void probe();
+    window.addEventListener("focus",probe);
+    return ()=>{current=false;window.removeEventListener("focus",probe)};
+  },[]);
   const [isRegistering, setIsRegistering] = useState(false);
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
@@ -587,19 +599,22 @@ export default function Home() {
       return;
     }
     setLoading(true);
-    const emailAddr = email.includes("@") ? email : `${username}@notestuff.app`;
+    const emailAddr=email.trim();
+    const problem=friendsReady?await checkHandle(username):"";
+    if(problem){setLoading(false);setError(problem);return}
     const { error: signUpError } = await supabase.auth.signUp({
       email: emailAddr,
       password,
       options: {
         emailRedirectTo: "https://notestuff-ksarjibs-projects.vercel.app",
-        data: { full_name: fullName.trim(), username: username.trim() },
+        data: { full_name: fullName.trim(), username: normalize(username) },
       },
     });
     setLoading(false);
     if (signUpError) {
-      setError(signUpError.message);
+      setError((friendsReady&&await checkHandle(username))||signUpError.message);
     } else {
+      setUsername(emailAddr);
       setIsRegistering(false);
       const { error: signInError } = await supabase.auth.signInWithPassword({ email: emailAddr, password });
       if (signInError) setError("Account created. Please sign in.");
@@ -786,7 +801,8 @@ export default function Home() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium mb-1">Username</label>
-                  <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="username" required />
+                  <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="username" autoComplete="username" autoCorrect="off" autoCapitalize="none" maxLength={30} required />
+                  {friendsReady&&<UsernameHint value={username}/>}
                 </div>
                 <div>
                   <label className="block text-sm font-medium mb-1">Email</label>
@@ -1099,9 +1115,10 @@ export default function Home() {
             <div ref={feedBox} className="h-full overflow-auto p-4 md:p-6">
               <div className="max-w-lg mx-auto">
                 <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-xl font-bold">Friends Feed</h2>
+                  <h2 className="text-xl font-bold">Social feed</h2>
                   <button title="Create a My Day postcard" onClick={()=>setSpace("myday")} className="p-2 rounded-full hover:bg-zinc-100 dark:hover:bg-zinc-800"><Plus size={20} /></button>
                 </div>
+                {friendsReady&&userId&&<Friends key={userId} me={userId}/>}
                 <PostSearch filter={feedFilter} change={f=>{filterFeed(f);limitFeed(50)}}/>
 
                 <button className="text-sm text-indigo-500 mb-3" onClick={loadSocialFeed}>Refresh feed</button>
