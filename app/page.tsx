@@ -8,7 +8,71 @@ import { supabase } from "@/lib/supabase";
 type NoteSummary = { id: string; title: string; updated_at: string; canvas_data?: any; tags?: string[] };
 type Space = "notes" | "myday" | "social";
 
+const recoveryEntry = typeof window !== "undefined" && (
+  new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery" ||
+  new URLSearchParams(window.location.search).get("reset") === "1"
+);
+
 export default function Home() {
+  const [state, setState] = useState<"loading"|"normal"|"reset"|"expired"|"done">("loading");
+  const [account, setAccount] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    let active = true;
+    const {data} = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === "PASSWORD_RECOVERY" || (event === "INITIAL_SESSION" && recoveryEntry)) {
+        setAccount(session?.user.email || "");
+        setState(session ? "reset" : "expired");
+      } else if (event === "INITIAL_SESSION") {
+        setState(previous => previous === "loading" ? "normal" : previous);
+      } else if (event === "SIGNED_OUT") {
+        setState(previous => previous === "reset" ? "expired" : previous);
+      }
+    });
+    return () => { active = false; data.subscription.unsubscribe(); };
+  }, []);
+  if (state === "normal") return <LegacyHome />;
+  if (state === "loading") return <main className="p-8">Opening NoteStuff…</main>;
+  return <main className="grid min-h-dvh place-items-center bg-zinc-950 p-5 text-white">
+    <section className="w-full max-w-md space-y-5 rounded-3xl border border-zinc-700 bg-zinc-900 p-6">
+      <strong>NoteStuff</strong>
+      {state === "reset" ? <form className="space-y-4" onSubmit={async event => {
+        event.preventDefault();
+        if (busy) return;
+        const values = new FormData(event.currentTarget);
+        const password = String(values.get("password") || "");
+        if (password !== values.get("confirm")) return setMessage("Passwords do not match.");
+        setBusy(true);
+        setMessage("");
+        try {
+          const current = await supabase.auth.getUser();
+          if (!account || current.data.user?.email !== account) return setState("expired");
+          const {error} = await supabase.auth.updateUser({password});
+          if (error) return setMessage(error.message);
+          setState("done");
+          await supabase.auth.signOut({scope:"local"});
+        } catch { setMessage("Unable to complete the request. Please try again."); }
+        finally { setBusy(false); }
+      }}>
+        <h1 className="text-2xl font-bold">Choose a new password</h1>
+        <p className="break-all text-sm text-zinc-300">{account}</p>
+        {["password","confirm"].map(name => <label key={name} className="block">
+          {name === "password" ? "New password (8 or more characters)" : "Confirm password"}
+          <input className="mt-2 block w-full rounded-xl border border-zinc-600 bg-black p-3" name={name} type="password" autoComplete="new-password" required minLength={8}/>
+        </label>)}
+        {message && <p role="alert" className="text-red-300">{message}</p>}
+        <button className="w-full rounded-xl bg-indigo-600 p-3 font-semibold" disabled={busy}>{busy ? "Saving…" : "Save new password"}</button>
+      </form> : <>
+        <p role="status">{state === "done" ? "Password saved. Sign in with your new password." : "No active recovery session. Open NoteStuff and choose Forgot password to request a fresh link."}</p>
+        <a className="block text-indigo-300 underline" href="https://notestuff-preview.vercel.app/">Open NoteStuff</a>
+      </>}
+    </section>
+  </main>;
+}
+
+function LegacyHome() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
   const [username, setUsername] = useState("");
