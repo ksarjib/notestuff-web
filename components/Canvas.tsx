@@ -410,6 +410,17 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedId, editingTextId, editingCell, historyIndex, history, canEdit]);
 
+  const stickyDraft=useRef<{original:string;last:string}|null>(null);
+  function changeInlineValue(value:string){
+    setEditingValue(value);
+    if(!canEdit||!editingTextId||editingCell||active?.type!=="sticky")return;
+    const field=stickyField.current;
+    const draft=stickyDraft.current;
+    if(!draft||draft.last!==active[field])stickyDraft.current={original:active[field],last:value};
+    else draft.last=value;
+    setObjects(prev=>prev.map(o=>o.id===editingTextId&&o.type==="sticky"?{...o,[field]:value}:o));
+  }
+
   function changeList(input:HTMLTextAreaElement,enter:boolean){
     const {value,selectionStart:a,selectionEnd:b}=input;
     const start=value.slice(0,a).lastIndexOf("\n")+1;
@@ -432,13 +443,14 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
       if(remove&&b<start+2){next=value.slice(0,start)+value.slice(start+2);caret=start}
       else{next=value.slice(0,start)+changed+value.slice(b);caret=start+changed.length}
     }
-    flushSync(()=>setEditingValue(next));
+    flushSync(()=>changeInlineValue(next));
     input.focus({preventScroll:true});input.setSelectionRange(caret,caret);
     return true;
   }
 
   const startTextEdit = (id: string, text: string, x: number, y: number, fontSize = 18, field: "title"|"body" = "title") => {
     if (!canEdit) return;
+    stickyDraft.current=null;
     stickyField.current = field;
     const value = id.startsWith("demo-") && ["My Note Title","Double-click text to edit"].includes(text) ? "" : text;
     flushSync(()=>{
@@ -465,10 +477,11 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         setObjects(prev => [...prev, {...draft, text:editingValue}]);
       return;
     }
-    const field = stickyField.current;
+    // Sticky fields already participate in live sync. Blur must not replay stale text.
+    if(active?.type==="sticky")return;
     setObjects(prev => prev.filter(o => o.id !== editedId || o.type !== "text" || editingValue.trim())
       .map(o => o.id !== editedId ? o : o.type === "text" ? {...o,text:editingValue}
-        : o.type === "sticky" ? {...o,[field]:editingValue} : o));
+        : o));
   };
 
   const createTextAt = (pos: { x: number; y: number }, style: "text" | "heading" | "bullet" = "text") => {
@@ -1849,8 +1862,8 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
           <div className="absolute z-20 overflow-hidden rounded-sm outline-2 outline-blue-500" style={{left:editPos.x+4,top:editPos.y+4,width,height,background:bg}}>
             <textarea
               data-inline-editor aria-label="Edit note content" ref={textEditRef}
-              value={editingValue}
-              onChange={(e) => setEditingValue(e.target.value)}
+              value={active?.type==="sticky"?active[stickyField.current]:editingValue}
+              onChange={(e) => changeInlineValue(e.target.value)}
               onBeforeInput={e=>{if(["insertLineBreak","insertParagraph"].includes((e.nativeEvent as InputEvent).inputType)&&changeList(e.currentTarget,true))e.preventDefault()}}
               onBlur={() => (editingCell ? finishCellEdit() : finishTextEdit())}
               onKeyDown={(e) => {
@@ -1863,7 +1876,13 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                 }
                 if (e.key === "Escape") {
                   if (editingCell) setEditingCell(null);
-                  else { setTool("select"); pendingText.current=null; setEditingTextId(null); }
+                  else {
+                    const draft=stickyDraft.current,field=stickyField.current;
+                    if(canEdit&&active?.type==="sticky"&&draft&&active[field]===draft.last){
+                      setObjects(prev=>prev.map(o=>o.id===editingTextId&&o.type==="sticky"&&o[field]===draft.last?{...o,[field]:draft.original}:o));
+                    }
+                    setTool("select");pendingText.current=null;setEditingTextId(null);
+                  }
                 }
               }}
               rows={1} wrap={editingCell||active?.type==="text"?"off":"soft"}
