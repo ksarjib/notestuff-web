@@ -60,7 +60,7 @@ export default function Workspace({product}:{product:Product}) {
 
   const [loading, setLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [user, setUser] = useState("");
+  const [savedHandle, setSavedHandle] = useState<{id:string;username:string}|null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [categoryFilter,chooseCategory]=useState<Category|null>(null);
 
@@ -104,12 +104,16 @@ export default function Workspace({product}:{product:Product}) {
     likedPosts,feedFilter,filterFeed,limitFeed,hasMore,feedError,loadSocialFeed,toggleLike}
     =useSocialFeed(notesOnly?null:userId,space==="social",dayQueue);
   const [avatars,setAvatars]=useState<Record<string,string|null>>({});
+  const user = savedHandle && savedHandle.id===userId ? savedHandle.username : "";
   const authorIds=Array.from(new Set([userId,...socialPosts.map(post=>post.user_id)].filter(Boolean))).sort().join(",");
   useEffect(()=>{
     let live=true;
-    if(!userId){setAvatars({});return}
-    void supabase.from("ns_handles").select("id,avatar").in("id",authorIds.split(",")).then(({data})=>{
-      if(live&&data)setAvatars(Object.fromEntries(data.map(p=>[p.id,p.avatar])));
+    if(!userId){setSavedHandle(null);setAvatars({});return}
+    void supabase.from("ns_handles").select("id,avatar,username").in("id",authorIds.split(",")).then(({data})=>{
+      if(!live||!data)return;
+      const own=data.find(p=>p.id===userId);
+      if(own)setSavedHandle({id:own.id,username:own.username});
+      setAvatars(Object.fromEntries(data.map(p=>[p.id,p.avatar])));
     });
     return ()=>{live=false};
   },[userId,authorIds]);
@@ -162,7 +166,6 @@ export default function Workspace({product}:{product:Product}) {
   useEffect(() => {
     let active=true;
     const accept=(account:{id:string;email?:string;user_metadata?:Record<string,any>})=>{
-      setUser(account.email?.split("@")[0]||"");
       setDisplayName(account.user_metadata?.full_name||account.user_metadata?.username||account.email?.split("@")[0]||"Someone");
       setUserId(account.id);
       setIsLoggedIn(true);
@@ -177,7 +180,7 @@ export default function Workspace({product}:{product:Product}) {
       if(event==="PASSWORD_RECOVERY"||(event==="INITIAL_SESSION"&&session&&recoveryRedirect))recover(true);
       if(session?.user)accept(session.user);
       else if(event==="SIGNED_OUT"){
-        recover(false);setLoading(false);setIsLoggedIn(false);setUser("");setUserId(null);
+        recover(false);setLoading(false);setIsLoggedIn(false);setSavedHandle(null);setUserId(null);
         setNotes([]);setSocialPosts([]);setCurrentNoteId(null);setResolved(false);setView("notes");
       }else if(event==="INITIAL_SESSION")setLoading(false);
     });
