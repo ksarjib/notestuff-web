@@ -1204,20 +1204,6 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     tr?.getLayer()?.batchDraw();
   };
 
-  const shareCanvasToSocial = () => {
-    const stage = stageRef.current;
-    if(tasks){window.dispatchEvent(new CustomEvent("share-canvas-to-social",{detail:{image:taskImage(tasks),title:"Checklist"}}));return}
-    if (!stage) return;
-    const tr = transformerRef.current;
-    const nodes = tr?.nodes() ?? [];
-    tr?.nodes([]);
-    tr?.getLayer()?.batchDraw();
-    const dataURL = stage.toDataURL({ pixelRatio: 1.5 });
-    tr?.nodes(nodes);
-    tr?.getLayer()?.batchDraw();
-    window.dispatchEvent(new CustomEvent("share-canvas-to-social", { detail: { image: dataURL, title: "Canvas snapshot" } }));
-  };
-
   const selectShape = (shape: Tool) => {
     setTool(shape);
     setShowShapes(false);
@@ -1594,9 +1580,6 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
           <button title="Snapshot" onClick={takeSnapshot} className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
             <Camera size={18} /><span className="text-xs lg:hidden">Snapshot</span>
-          </button>
-          <button title="Share to Social" onClick={shareCanvasToSocial} className="p-2 rounded-lg bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-900/30 dark:text-purple-300">
-            <Users size={18} /><span className="text-xs lg:hidden">Share to Social</span>
           </button>
           <button disabled={!canEdit} title="Clear" onClick={()=>{if(tasks){if(confirm("Remove all checklist items?"))updateTable(tasks.id,t=>withTasks(t,[]))}else if(confirm("Clear the note canvas?"))clearCanvas()}} className="p-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300">
             <Trash2 size={18} /><span className="text-xs lg:hidden">Clear</span>
