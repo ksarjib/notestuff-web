@@ -505,6 +505,8 @@ export default function Workspace({product}:{product:Product}) {
   useBack(!!viewingHistory,()=>setViewingHistory(null),13);
   useBack(showShareConfirm,()=>setShowShareConfirm(false),15);
   useBack(settings,()=>showSettings(false),15);
+  const [inboxOpen,showInbox]=useState(false);
+  useBack(inboxOpen,()=>showInbox(false),16);
   useBack(menuOpen,()=>setMenuOpen(false),12);
   useBack(creatingFolder!==null,()=>pickTemplate(null),15);
   useBack(space==="social"&&!!openComments,()=>setOpenComments(null),4);
@@ -693,10 +695,12 @@ export default function Workspace({product}:{product:Product}) {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {!isDemo&&space==="notes"&&view==="notes"&&<button className="rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-200 px-3 py-2 text-sm font-medium" onClick={()=>showInbox(true)}>Shared</button>}
             {isDemo?<button onClick={()=>setTour(true)} className="shrink-0 rounded-full bg-indigo-100 dark:bg-indigo-950 px-3 py-1.5 text-xs font-semibold text-indigo-800 dark:text-indigo-200">Demo tour ↗</button>:<div className="hidden lg:block max-w-28 truncate text-sm text-zinc-500">{user}</div>}
           </div>
         </header>
 
+        {inboxOpen&&userId&&<SharedNotes key={userId} uid={userId} close={()=>showInbox(false)} open={note=>{showInbox(false);openLibraryNote(note as Summary)}}/>}
         {/* Mobile menu overlay */}
         {menuOpen && (
           <div className="fixed inset-0 z-50 flex md:hidden">
@@ -1000,4 +1004,48 @@ export default function Workspace({product}:{product:Product}) {
       )}
     </div>
   );
+}
+
+type ReceivedNote={id:string;title:string;permission?:string};
+function SharedNotes({uid,close,open}:{uid:string;close:()=>void;open:(note:ReceivedNote)=>void}){
+  const [items,setItems]=useState<ReceivedNote[]>([]);
+  const [status,setStatus]=useState("Loading…");
+  const [version,retry]=useState(0);
+  useEffect(()=>{
+    let live=true;
+    setStatus("Loading…");
+    void Promise.all([
+      supabase.from("notes").select("id,title").neq("user_id",uid).order("updated_at",{ascending:false}),
+      supabase.rpc("ns_pending_notes")
+    ]).then(([accepted,pending])=>{
+      if(!live)return;
+      if(accepted.error||pending.error){setStatus("Could not load shared notes. Try refreshing.");return}
+      const list:ReceivedNote[]=accepted.data||[];
+      setItems([...(pending.data||[]).filter((p:ReceivedNote)=>!list.some(n=>n.id===p.id)),...list]);
+      setStatus("");
+    });
+    return ()=>{live=false};
+  },[uid,version]);
+  async function enter(note:ReceivedNote){
+    if(note.permission){
+      setStatus("Joining…");
+      const {error}=await supabase.rpc("ns_accept_note",{nid:note.id});
+      if(error){setStatus("Invitation unavailable. Refresh to check access.");return}
+    }
+    open(note);
+  }
+  return <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={close}>
+    <section role="dialog" aria-modal="true" aria-label="Shared with me" onClick={e=>e.stopPropagation()} className="w-full max-w-md max-h-[80dvh] overflow-auto rounded-2xl bg-white dark:bg-zinc-900 p-5 shadow-xl">
+      <div className="flex items-center gap-3 mb-3">
+        <h2 className="flex-1 font-semibold">Shared with me</h2>
+        <button className="text-sm underline" onClick={()=>retry(v=>v+1)}>Refresh</button>
+        <button autoFocus aria-label="Close" onClick={close}>✕</button>
+      </div>
+      {status?<p role="status">{status}</p>:items.length===0?<p className="text-sm opacity-70">Email invitations and notes you’ve joined appear here.</p>:items.map(n=>
+        <button key={n.id} className="w-full border-t py-4 text-left flex items-center gap-3" onClick={()=>void enter(n)}>
+          <span className="flex-1 truncate">{n.title||"Untitled"}</span>
+          <span className="text-xs text-indigo-600 dark:text-indigo-300">{n.permission?"Accept · "+(n.permission==="write"?"Can edit":"Read-only"):"Open"}</span>
+        </button>)}
+    </section>
+  </div>
 }
