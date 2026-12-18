@@ -99,6 +99,38 @@ type CanvasObject =
   | { id: string; type: "sticky"; x: number; y: number; width: number; height: number; title: string; body: string; fill: string };
 
 type TaskTable=Extract<CanvasObject,{type:"table"}>;
+function localDay(d=new Date()){
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+}
+function ExpenseCalendar({value,choose,close}:{value:string;choose:(day:string)=>void;close:()=>void}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const parsed=new Date(/^\d{4}-\d\d-\d\d$/.test(value)?value+"T12:00:00":value);
+  const selected=Number.isNaN(parsed.getTime())?new Date():parsed;
+  const [month,move]=useState(()=>new Date(selected.getFullYear(),selected.getMonth(),1));
+  const y=month.getFullYear(),m=month.getMonth();
+  useEffect(()=>{const el=dialog.current;el?.showModal();return ()=>el?.close()},[]);
+  useBack(true,close,10);
+  return <dialog ref={dialog} aria-label="Expense date" onCancel={close} onKeyDown={e=>e.stopPropagation()}
+    className="m-auto w-[min(94vw,22rem)] rounded-2xl bg-white p-4 text-zinc-900 shadow-xl backdrop:bg-black/50 dark:bg-zinc-900 dark:text-white">
+    <div className="flex items-center justify-between">
+      <button type="button" className="size-11 text-xl" aria-label="Previous month" onClick={()=>move(new Date(y,m-1,1))}>‹</button>
+      <strong aria-live="polite">{month.toLocaleDateString("en-US",{month:"long",year:"numeric"})}</strong>
+      <button type="button" className="size-11 text-xl" aria-label="Next month" onClick={()=>move(new Date(y,m+1,1))}>›</button>
+    </div>
+    <div className="grid grid-cols-7 text-center text-sm">
+      {["Su","Mo","Tu","We","Th","Fr","Sa"].map(s=><span key={s} className="py-2 opacity-70">{s}</span>)}
+      {Array.from({length:new Date(y,m+1,0).getDate()},(_,i)=>{
+        const date=localDay(new Date(y,m,i+1)),active=date===localDay(selected);
+        return <button type="button" key={date} aria-label={date} aria-pressed={active} style={{gridColumnStart:i===0?month.getDay()+1:undefined}}
+          className={"h-11 rounded-xl "+(active?"bg-indigo-600 text-white":"hover:bg-indigo-500/15")} onClick={()=>choose(date)}>{i+1}</button>
+      })}
+    </div>
+    <div className="mt-2 flex justify-between border-t border-zinc-400/30 pt-1">
+      <button type="button" className="p-3" onClick={close}>Cancel</button>
+      <button type="button" className="p-3 font-semibold text-indigo-600 dark:text-indigo-300" onClick={()=>choose(localDay())}>Today</button>
+    </div>
+  </dialog>;
+}
 function taskRows(table:TaskTable){
   return table.cells.slice(1).filter(row=>row.some(cell=>cell.text.length>0 || 'task' in cell));
 }
@@ -1070,6 +1102,17 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const first=objects[0];
   const tasks=objects.length===1&&first?.type==="table"&&first.cols===2&&first.cells[0]?.[0]?.checkbox?first:null;
   const kind=(templateTag||savedKind||autoTag(objects)).replace("notestuff:type:","");
+  const [dateCell,pickDate]=useState<{id:string;r:number;c:number;value:string}|null>(null);
+  const dateColumn=(table:TaskTable)=>kind==="Expense tracker"?table.cells[0].findIndex(h=>h.text.trim().toLowerCase()==="date"):-1;
+  const [today,refreshToday]=useState(()=>localDay());
+  useEffect(()=>{
+    if(kind!=="Expense tracker")return;
+    const refresh=()=>refreshToday(localDay());
+    refresh();
+    const timer=setInterval(refresh,30000);
+    window.addEventListener("focus",refresh);
+    return ()=>{clearInterval(timer);window.removeEventListener("focus",refresh)};
+  },[kind]);
   const free=!tasks&&(!kind||kind==="Freeform");
   const allowed=free?null:tasks?[]:kind==="Meeting notes"?["select","text","heading","bullet","sticky"]:["select","table"];
   const context=tool==="select"?objects.find(o=>o.id===selectedId)?.type||"":tool;
@@ -1136,6 +1179,10 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
           const newCells = o.cells.map((r, ri) =>
             r.map((c, ci) => (ri === editingCell.row && ci === editingCell.col ? { ...c, text: editingValue } : c))
           );
+          const col=dateColumn(o);
+          if(col>=0 && editingCell.row>0 && editingValue.trim() && !newCells[editingCell.row][col].text){
+            newCells[editingCell.row][col]={...newCells[editingCell.row][col],text:localDay()};
+          }
           return { ...o, cells: newCells };
         }
         return o;
@@ -1206,6 +1253,10 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
 
   const activateCell = (t:Extract<CanvasObject,{type:"table"}>,r:number,c:number,x:number,y:number) => {
     if(!canEdit || tool!=="select") return;
+    if(r>0 && c===dateColumn(t)){
+      pickDate({id:t.id,r,c,value:t.cells[r][c].text});
+      return;
+    }
     if(r>0 && t.cells[0][c].checkbox){
       updateTable(t.id,table=>({...table,cells:table.cells.map((row,i)=>i!==r?row:row.map((cell,j)=>
         j===c?{...cell,text:cell.text==="✓"?"":"✓"}:cell))}));
@@ -1312,6 +1363,11 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   return (
     <div data-note-editor className="flex flex-col h-full min-h-0 overflow-clip min-w-0 overscroll-contain [&_input:focus]:outline-blue-500 [&_textarea:not([data-inline-editor]):focus]:outline-blue-500">
       <style>{`@media (pointer:coarse){[class~="group/shell"]:has([data-note-editor]) :is(input,textarea,select):not([data-inline-editor]){font-size:16px!important}}`}</style>
+      {dateCell && canEdit && <ExpenseCalendar value={dateCell.value} close={()=>pickDate(null)} choose={day=>{
+        const {id,r,c}=dateCell;
+        updateTable(id,t=>dateColumn(t)!==c?t:({...t,cells:t.cells.map((row,i)=>i!==r?row:row.map((cell,j)=>j===c?{...cell,text:day}:cell))}));
+        pickDate(null);
+      }}/>}
       {decision && <div className="fixed inset-0 z-[100] bg-black/45 grid place-items-center p-4" onKeyDown={e=>{if(e.key==="Escape") decision("stay");}}>
         <section role="dialog" aria-modal="true" aria-label="Save new note" className="bg-white dark:bg-zinc-900 rounded-2xl p-5 w-full max-w-sm shadow-xl">
           <h2 className="font-semibold text-lg">Save this note?</h2>
@@ -1646,7 +1702,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                             <Text
                               x={colXs[ci] + 6}
                               y={rowYs[ri] + (isHeader ? 8 : 10)}
-                              listening={false} text={ri>0 && obj.cells[0][ci].checkbox ? (cell.text==="✓"?"☑":"☐") : cell.text}
+                              listening={false} text={ri>0 && obj.cells[0][ci].checkbox ? (cell.text==="✓"?"☑":"☐") : cell.text || (ri>0 && ci===dateColumn(obj) && row.every(v=>!v.text.trim()) ? today : "")}
                               fontSize={14}
                               fontStyle={isHeader ? "bold" : "normal"}
                               fill="#111827"
