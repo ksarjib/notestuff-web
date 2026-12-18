@@ -69,7 +69,7 @@ export default function Account({product,recovering,finish}:{product:Product;rec
      if(mode==="verify"){
        const {error}=await supabase.auth.resend({type:"signup",email:target,options:{emailRedirectTo:redirect}});
        if(error)throw error;
-       tell("Confirmation requested. Check your inbox and spam folder.");return;
+       tell("If verification is still needed, check your inbox and spam folder for a new link.");return;
      }
      if(registering){
        const full_name=value("name").trim(),username=normalize(value("handle"));
@@ -77,7 +77,14 @@ export default function Account({product,recovering,finish}:{product:Product;rec
        const issue=await checkHandle(username);
        if(issue)return fail(issue);
        const {data,error}=await supabase.auth.signUp({email:target,password,options:{emailRedirectTo:redirect,data:{full_name,username}}});
-       if(error)throw error;
+       if(error && error.code!=="user_already_exists" && error.code!=="email_exists")throw error;
+       if(error || (!data.session && data.user?.identities?.length===0)){
+         email(target);
+         setLogin(target);
+         change("login");
+         tell("If you already verified this email in NoteStuff or My Day, no new link will arrive. Sign in with your original password or choose Forgot password.");
+         return;
+       }
        if(!data.session){email(target);setLogin(target);change("verify")}
        return;
      }
@@ -106,7 +113,7 @@ export default function Account({product,recovering,finish}:{product:Product;rec
    <div className="mb-6 flex items-center gap-3 text-lg font-bold tracking-tight"><span className={"grid size-11 place-items-center rounded-2xl text-white shadow-sm "+(day?"bg-orange-700":"bg-indigo-600")}><Logo size={24}/></span>{products[product].name}</div>
    {mode==="verify"&&<MailCheck className="mb-3 text-[var(--accent)]" size={32}/>}
    <h1 className="text-[26px] font-bold tracking-tight leading-tight">{title}</h1>
-   <p className="mt-2 mb-5 text-sm leading-relaxed text-zinc-600 dark:text-zinc-300 break-words">{signing?products[product].description:registering?"One account for NoteStuff and My Day.":mode==="forgot"?"Enter your account email to get a reset link.":mode==="verify"?"Open the confirmation link sent to "+address+". If you already have an account, sign in or reset your password.":"Choose a password you haven’t used before."}</p>
+   <p className="mt-2 mb-5 text-sm leading-relaxed text-zinc-600 dark:text-zinc-300 break-words">{signing?products[product].description:registering?"One account for NoteStuff and My Day.":mode==="forgot"?"Enter your account email to get a reset link.":mode==="verify"?"If verification is needed, check your inbox and spam folder for a link at "+address+". If you already have an account, sign in or reset your password.":"Choose a password you haven’t used before."}</p>
    <form key={mode} onSubmit={submit} aria-busy={busy}>
     <fieldset disabled={busy} className="space-y-4 text-sm font-medium min-w-0">
      {registering&&<>
