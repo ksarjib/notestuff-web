@@ -13,7 +13,7 @@ import useImage from "use-image";
 import {supabase,isDemo} from "@/lib/supabase";
 import { useCanvasSync } from "@/lib/useCanvasSync";
 import { useNoteChat } from "@/lib/useNoteChat";
-import { SaveAll, Undo2, Redo2, PaintBucket, Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Eraser, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send } from "lucide-react";
+import { SaveAll, Undo2, Redo2, PaintBucket, Type, Heading, List, MousePointer2, Table, Image as ImageIcon, Brush, Eraser, Pencil, Shapes, Camera, Trash2, StickyNote, Save, Users, Send, Share2 } from "lucide-react";
 
 const diagrams={
   Cylinder:"M4 5C4 1 20 1 20 5V19C20 23 4 23 4 19ZM4 5C4 9 20 9 20 5",
@@ -954,6 +954,51 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     }
   };
 
+  const [members,setMembers]=useState<{id:string;name:string;access:string}[]>([]);
+  const [memberMessage,reportMembers]=useState("");
+  const [changing,setChanging]=useState("");
+  const [revision,reloadMembers]=useState(0);
+  useEffect(()=>{
+    if(!showInvite||!currentNoteId||!authorized||access!=="owner"||isDemo)return;
+    let live=true;
+    setMembers([]);reportMembers("Loading people…");
+    void (async()=>{
+      const {data,error}=await supabase.from("note_collaborators").select("user_id,access").eq("note_id",currentNoteId);
+      if(!live)return;
+      if(error||!data){reportMembers("Could not load people.");return}
+      const people=data.filter(p=>p.user_id&&p.user_id!==userId);
+      if(!people.length){reportMembers("People appear here after they open a link.");return}
+      const names=await supabase.from("ns_handles").select("id,username").in("id",people.map(p=>p.user_id));
+      if(!live)return;
+      if(names.error){reportMembers("Could not load usernames.");return}
+      setMembers(people.map(p=>({id:p.user_id,access:p.access,name:names.data?.find(h=>h.id===p.user_id)?.username||""})));
+      reportMembers("");
+    })();
+    return ()=>{live=false};
+  },[showInvite,currentNoteId,authorized,access,userId,revision]);
+  const allowEditing=async(id:string)=>{
+    if(changing||!currentNoteId||access!=="owner"||!authorized)return;
+    setChanging(id);reportMembers("");
+    try{
+      const result=await supabase.from("note_collaborators").update({access:"write"}).eq("note_id",currentNoteId).eq("user_id",id).eq("access","read").select("access").single();
+      if(result.error||result.data?.access!=="write")throw Error();
+      setMembers(list=>list.map(p=>p.id===id?{...p,access:"write"}:p));
+      reportMembers("Editing enabled.");
+    }catch{reportMembers("Could not change access. Refresh and try again.")}
+    finally{setChanging("")}
+  };
+  useEffect(()=>{
+    if(!currentNoteId||!authorized||access!=="read"||isDemo)return;
+    let live=true;
+    const check=async()=>{
+      if(document.hidden)return;
+      const {data}=await supabase.from("note_collaborators").select("access").eq("note_id",currentNoteId).eq("user_id",userId).maybeSingle();
+      if(live&&data?.access==="write"){setReady(false);setAccess("write")}
+    };
+    const timer=setInterval(check,10000);
+    window.addEventListener("focus",check);
+    return ()=>{live=false;clearInterval(timer);window.removeEventListener("focus",check)};
+  },[currentNoteId,userId,authorized,access]);
   const getShareLink=()=>linkGrant?.mode===shareAccess?linkGrant.url:"";
   useEffect(()=>{
     if(!showInvite||!currentNoteId||!authorized||access!=="owner")return;
@@ -974,6 +1019,16 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     if(!link)return;
     try{await navigator.clipboard.writeText(link);setShareCopied(true);setTimeout(()=>setShareCopied(false),2500)}
     catch{setInviteStatus("Select the link above and copy it manually.")}
+  };
+  const shareOutside=async()=>{
+    const url=getShareLink();
+    if(!url)return;
+    if(typeof navigator.share!=="function"){await copyShareLink();return}
+    try{await navigator.share({title:"NoteStuff",url})}
+    catch(error){
+      if(error instanceof Error && error.name==="AbortError")return;
+      setInviteStatus("Sharing unavailable. Copy the link and paste it into your app.");
+    }
   };
   const disableLinks=async()=>{
     if(!currentNoteId||!confirm("Disable all outstanding links for this note? Existing members keep their access."))return;
@@ -1961,7 +2016,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             </div>
 
             <div className="mb-4">
-              <p className="text-xs mb-2">Anyone signed in with this link can join for 7 days. Existing members keep their assigned role. Email invitations require the matching verified address.</p>
+              <p className="text-xs mb-2">Anyone signed in with this link can join for 7 days. Edit links also upgrade existing readers. Read-only links keep existing editors unchanged. Email invitations require the matching verified address.</p>
               <label htmlFor="note-share-url" className="block text-xs font-medium mb-1">Shareable link ({shareAccess === "write" ? "can edit" : "read-only"})</label>
               <div className="flex flex-col gap-2">
                 <textarea id="note-share-url" readOnly rows={3} spellCheck={false}
@@ -1969,6 +2024,8 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                   onFocus={e=>e.currentTarget.select()}
                   className="block w-full resize-none break-all rounded-xl border border-zinc-300 bg-zinc-50 text-zinc-900 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-50 px-3 py-2 text-base leading-5 focus:outline-indigo-500"
                 />
+                {typeof navigator!=="undefined"&&typeof navigator.share==="function"&&
+                  <button type="button" onClick={shareOutside} disabled={!getShareLink()} className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 text-white py-3 text-sm font-semibold disabled:opacity-50"><Share2 size={17}/>Share via…</button>}
                 <button onClick={copyShareLink} disabled={!getShareLink()} className="disabled:opacity-50 px-3 py-3 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700">
                   {shareCopied ? "Copied!" : "Copy link"}
                 </button>
@@ -1976,6 +2033,15 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             </div>
 
             <div className="border-t pt-4">
+              {authorized&&access==="owner"&&!isDemo&&<section className="mb-4 border-b pb-4">
+                <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">People with access</h3>
+                <button type="button" disabled={!!changing} onClick={()=>reloadMembers(n=>n+1)} className="p-2 text-xs underline">Refresh</button></div>
+                {members.map(p=><div key={p.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                  <span className="min-w-0 break-all">{p.name?"@"+p.name:"Unknown member"}<span className="block text-xs opacity-70">{p.access==="write"?"Can edit":"Read-only"}</span></span>
+                  {p.name&&p.access==="read"&&<button type="button" disabled={!!changing} onClick={()=>allowEditing(p.id)} className="shrink-0 rounded-lg border px-3 py-2 text-sm font-medium">{changing===p.id?"Saving…":"Allow editing"}</button>}
+                </div>)}
+                {memberMessage&&<p className="text-xs" role="status">{memberMessage}</p>}
+              </section>}
               <label className="block text-xs font-medium mb-1">Invite by email</label>
               <div className="flex gap-2">
                 <input
