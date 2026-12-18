@@ -243,29 +243,12 @@ export default function Workspace({product}:{product:Product}) {
   }, [space, userId]);
 
   useEffect(() => {
-    const onShareCanvas = async (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if (!userId || !detail?.image) return;
-      if (!confirm("Share this canvas snapshot with your friends?")) return;
-      const {error} = await supabase.from("social_posts").insert({
-        user_id: userId,
-        type: "canvas",
-        title: detail.title || saveTitle || "Canvas",
-        content: { title: detail.title, author:displayName },
-        image_url: detail.image,
-      });
-      if(error){alert(error.message);return;}
-      if(!notesOnly)void loadSocialFeed();
-      alert("Shared to Social!");
-    };
-    window.addEventListener("share-canvas-to-social", onShareCanvas);
     const onTitle = (e: Event) => {
       const t = (e as CustomEvent).detail;
       if (t) setSaveTitle(t);
     };
     window.addEventListener("note-title", onTitle);
     return () => {
-      window.removeEventListener("share-canvas-to-social", onShareCanvas);
       window.removeEventListener("note-title", onTitle);
     };
   }, [userId, saveTitle]);
