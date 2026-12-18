@@ -989,6 +989,18 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     })();
     return ()=>{live=false};
   },[showInvite,currentNoteId,authorized,access,userId,revision]);
+  const revokeMember=async(id:string)=>{
+    if(changing||sending||!currentNoteId||access!=="owner"||!authorized)return;
+    if(!confirm("Remove this person and expire all outstanding links and invitations for this note? Other members keep access. The canvas will reload."))return;
+    setChanging(id);
+    try{
+      if(!sync.current)throw Error();
+      await sync.current.save(title||"Untitled Note");
+      const {error}=await supabase.rpc("ns_mobile_remove_member",{nid:currentNoteId,member_id:id});
+      if(error)throw error;
+      location.reload();
+    }catch{reportMembers("Could not confirm removal. Refresh and check access.");setChanging("")}
+  };
   const allowEditing=async(id:string)=>{
     if(changing||!currentNoteId||access!=="owner"||!authorized)return;
     setChanging(id);reportMembers("");
@@ -1001,12 +1013,13 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     finally{setChanging("")}
   };
   useEffect(()=>{
-    if(!currentNoteId||!authorized||access!=="read"||isDemo)return;
+    if(!currentNoteId||!authorized||access==="owner"||isDemo)return;
     let live=true;
     const check=async()=>{
       if(document.hidden)return;
-      const {data}=await supabase.from("note_collaborators").select("access").eq("note_id",currentNoteId).eq("user_id",userId).maybeSingle();
-      if(live&&data?.access==="write"){setReady(false);setAccess("write")}
+      const {data,error}=await supabase.from("note_collaborators").select("access").eq("note_id",currentNoteId).eq("user_id",userId).maybeSingle();
+      if(live&&!error&&!data){setAuthorized(false);setReady(false);setJoinError("You no longer have access to this note.");return}
+      if(live&&access==="read"&&data?.access==="write"){setReady(false);setAccess("write")}
     };
     const timer=setInterval(check,10000);
     window.addEventListener("focus",check);
@@ -1044,7 +1057,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     }
   };
   const disableLinks=async()=>{
-    if(!currentNoteId||!confirm("Disable all outstanding links for this note? Existing members keep their access."))return;
+    if(!currentNoteId||!confirm("Cancel all pending invitations and links for this note? Existing members keep their access."))return;
     if(!isDemo){
       const {error}=await supabase.rpc("ns_disable_links",{nid:currentNoteId});
       if(error){setInviteStatus("Could not disable links.");return}
@@ -2041,6 +2054,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
                 {members.map(p=><div key={p.id} className="flex items-center justify-between gap-2 py-2 text-sm">
                   <span className="min-w-0 break-all">{p.name?"@"+p.name:"Unknown member"}<span className="block text-xs opacity-70">{p.access==="write"?"Can edit":"Read-only"}</span></span>
                   {p.name&&p.access==="read"&&<button type="button" disabled={!!changing} onClick={()=>allowEditing(p.id)} className="shrink-0 rounded-lg border px-3 py-2 text-sm font-medium">{changing===p.id?"Saving…":"Allow editing"}</button>}
+                  <button type="button" disabled={!!changing||sending} className="shrink-0 p-2 text-red-600 dark:text-red-400" onClick={()=>revokeMember(p.id)}>Revoke</button>
                 </div>)}
                 {memberMessage&&<p className="text-xs" role="status">{memberMessage}</p>}
               </section>}
