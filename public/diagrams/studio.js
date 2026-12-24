@@ -152,15 +152,24 @@ function put(value,label){
  source.value=value;edit('source');if(byId('workspace').dataset.mode!=='drag')show('both');
  if(label){const i=value.lastIndexOf(label);source.focus();source.setSelectionRange(i,i+label.length);source.scrollTop=source.scrollHeight}
 }
+let connectorRevision=-1;
 function insertTool(name){
  if(!editable)return;
  if(!source.value.trim())source.value='flowchart TD\n  Start([Start])';
  if(name==='Step'||name==='Decision')return append(name==='Decision');
  if(name==='Direction')return put(source.value.replace(/((?:flowchart|graph)\s+)(TD|TB|LR|BT|RL)\b/i,(_,p,d)=>p+({TD:'LR',TB:'LR',LR:'BT',BT:'RL',RL:'TD'}[d.toUpperCase()])));
  if(name==='Connector'||name==='Dashed link'){
-  const ids=[...new Set([...source.value.matchAll(/(?:^\s*|-->\s*(?:\|[^|]*\|\s*)?|-.->\s*)([A-Za-z_]\w*)(?=\s*(?:[\[({]|--|$))/gm)].map(m=>m[1]).filter(s=>s!=='end'))];
+  // The rendered diagram is the source of both endpoint lists.
+  if(scene?.version!==revision){
+   byId('linkHint').textContent='Wait for a valid preview before connecting nodes.';
+   byId('connect').disabled=true;
+   for(const id of ['from','to'])byId(id).replaceChildren();
+   byId('link').showModal();return;
+  }
+  connectorRevision=revision;
+  const ids=[...scene.nodes.keys()];
   for(const id of ['from','to']){
-   const s=byId(id);s.replaceChildren();for(const x of ids)s.add(new Option(x,x));
+   const s=byId(id);s.replaceChildren();for(const x of ids)s.add(new Option(nodeLabel(x),x));
   }
   byId('to').selectedIndex=ids.length-1;
   byId('connect').disabled=ids.length<2;
@@ -172,6 +181,10 @@ function insertTool(name){
  put(source.value.trimEnd()+'\n  '+snippet,snippet);
 }
 byId('connect').onclick=()=>{
+ if(!editable||connectorRevision!==revision||!scene?.nodes.has(byId('from').value)||!scene.nodes.has(byId('to').value)){
+  byId('linkHint').textContent='Diagram changed. Reopen the connector.';
+  byId('connect').disabled=true;return;
+ }
  const label=byId('edge').value.replace(/[^\p{L}\p{N} _-]/gu,'').trim();
  const op=byId('linkHint').textContent==='Connector'?' --> ':' -.-> ';
  put(source.value+'\n  '+byId('from').value+op+(label?'|'+label+'| ':'')+byId('to').value);

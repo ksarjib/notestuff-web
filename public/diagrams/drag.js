@@ -165,8 +165,7 @@ function canRename(){
 function openRename(el){
  if(!canRename()||renameBox.open||scene.nodes.get(el.dataset.node)?.el!==el)return;
  arm(null);
- const rows=[...el.querySelectorAll('text .text-outer-tspan')];
- const label=(rows.length?rows.map(r=>r.textContent).join(' '):el.textContent).trim();
+ const label=nodeLabel(el.dataset.node);
  renameTarget={id:el.dataset.node,label,version:revision};
  nameInput.value=label;renameError.textContent='';
  renameBox.showModal();byId('renameSave').focus();
@@ -307,7 +306,9 @@ const deletion=byId('deleteBox'),firstChoice=byId('firstChoice'),firstName=byId(
 let pendingDelete;
 function nodeLabel(id){
  const el=scene?.nodes.get(id)?.el;
- return el?.textContent.trim()||id;
+ if(!el)return id;
+ const rows=[...el.querySelectorAll('text .text-outer-tspan')];
+ return (rows.length?rows.map(r=>r.textContent.trim()).join(' '):el.textContent.trim());
 }
 function proposedLinks(plan,choice){
  const inputs=plan.before.length?plan.before:choice?[{key:choice,link:'-->'}]:[];
