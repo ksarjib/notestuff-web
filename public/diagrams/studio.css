@@ -47,3 +47,7 @@ main[data-mode=drag] #editor{display:none}
 #guide{color:var(--muted);font-size:12px}
 .moving [data-shape]{touch-action:pan-x}
 main[data-mode=code] #visual{display:flex;position:absolute;visibility:hidden;pointer-events:none;width:300px;height:300px;top:0;left:0}
+#sheet,#source,#notes{touch-action:pan-x pan-y pinch-zoom;overscroll-behavior:contain;overflow-anchor:none;scroll-behavior:auto}
+#sheet{cursor:grab;user-select:none;-webkit-user-select:none}
+#sheet:active{cursor:grabbing}
+#visual .bar{flex-wrap:wrap}

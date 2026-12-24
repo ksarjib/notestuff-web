@@ -70,6 +70,8 @@ export default function Workspace({product}:{product:Product}) {
   const [saveTitle, setSaveTitle] = useState("Untitled Note");
   const leave = useRef<(() => Promise<boolean>) | null>(null);
   const [creatingFolder,pickTemplate]=useState<string|null>(null);
+  const [chatAfterSave,setChatAfterSave]=useState<string|null>(null);
+  useEffect(()=>{if(view!=="canvas"||currentNoteId!==chatAfterSave)setChatAfterSave(null)},[view,currentNoteId,chatAfterSave]);
   const [seed,setSeed]=useState<Seed>();
   // Keep the seed through the asynchronous Canvas import on first open.
   useEffect(()=>{if(view!=="canvas"||currentNoteId)setSeed(undefined)},[view,currentNoteId]);
@@ -192,6 +194,7 @@ export default function Workspace({product}:{product:Product}) {
     const onSaved = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail?.id) {
+        setChatAfterSave(detail.openChat?detail.id:null);
         setCurrentNoteId(detail.id);
         if (targetFolder && !currentNoteId) {
           void supabase.auth.getUser().then(async ({data})=>{
@@ -743,7 +746,7 @@ export default function Workspace({product}:{product:Product}) {
           )}
 
           {resolved && space === "notes" && view === "canvas" && (
-            <Canvas seed={seed} savedKind={notes.find(n=>n.id===currentNoteId)?.tags?.find(tag=>tag.startsWith("notestuff:type:"))}
+            <Canvas openChat={!!currentNoteId&&chatAfterSave===currentNoteId} seed={seed} savedKind={notes.find(n=>n.id===currentNoteId)?.tags?.find(tag=>tag.startsWith("notestuff:type:"))}
               key={JSON.stringify([userId, currentNoteId, editorVersion])}
               userId={userId}
               currentNoteId={currentNoteId}

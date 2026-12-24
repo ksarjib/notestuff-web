@@ -228,7 +228,7 @@ function CanvasImage({ obj, common }: { obj: Extract<CanvasObject, { type: "imag
   return <KonvaImage {...common} x={obj.x} y={obj.y} width={obj.width} height={obj.height} image={image} />;
 }
 
-export default function Canvas({ seed, savedKind, userId, currentNoteId, title, displayName, onSaved, leave }: { seed?:Seed; savedKind?:string; userId?: string | null; currentNoteId?: string | null; title?: string; displayName?: string; onSaved?: () => void; leave?: { current: (() => Promise<boolean>) | null } }) {
+export default function Canvas({ openChat, seed, savedKind, userId, currentNoteId, title, displayName, onSaved, leave }: { openChat?:boolean; seed?:Seed; savedKind?:string; userId?: string | null; currentNoteId?: string | null; title?: string; displayName?: string; onSaved?: () => void; leave?: { current: (() => Promise<boolean>) | null } }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const transformerRef = useRef<Konva.Transformer>(null);
@@ -273,7 +273,20 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   const [chatPercent,setChatPercent]=useState(44);
   const splitRef=useRef<HTMLDivElement>(null);
   const resizeChat=(percent:number)=>setChatPercent(Math.max(22,Math.min(80,Math.round(percent))));
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(()=>{
+    if(openChat)return true;
+    if(!currentNoteId||typeof window==="undefined")return false;
+    const params=new URLSearchParams(location.search);
+    return params.get("note")===currentNoteId&&params.get("chat")==="1";
+  });
+  useEffect(()=>{
+    if(!chatOpen)return;
+    const url=new URL(location.href);
+    if(url.searchParams.get("chat")==="1"){
+      url.searchParams.delete("chat");
+      window.history.replaceState(window.history.state,"",url);
+    }
+  },[chatOpen]);
   const [access, setAccess] = useState<"owner" | "read" | "write">("owner");
   const [shareAccess, setShareAccess] = useState<"read" | "write">("read");
   const [linkGrant,setLinkGrant]=useState<{mode:string;url:string}|null>(null);
@@ -884,10 +897,10 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   }, []);
 
   const [savingNow,setSavingNow]=useState(false);
-  const quickSave=async(copy:boolean)=>{
+  const quickSave=async(copy:boolean,startChat=false)=>{
     if(savingNow)return;
     setSavingNow(true);
-    try{await performSave(copy||!currentNoteId)}
+    try{await performSave(copy||!currentNoteId,startChat)}
     finally{setSavingNow(false)}
   };
 
@@ -932,7 +945,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     (state, reason) => { setSaveStatus(state); setSaveError(reason ?? ""); }, uploads
   );
 
-  const performSave = async (asNew: boolean) => {
+  const performSave = async (asNew: boolean,startChat=false) => {
     if (uploads.length) { alert("Please wait for the image upload to finish."); return; }
     if (!userId) return;
 
@@ -961,7 +974,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
       alert("Could not save: " + error.message);
     } else {
       if (!currentNoteId) localStorage.removeItem(draftKey);
-      if (savedId) window.dispatchEvent(new CustomEvent("note-saved", { detail: { id: savedId, title: payload.title } }));
+      if (savedId) window.dispatchEvent(new CustomEvent("note-saved", { detail: { id: savedId, title: payload.title, openChat:startChat } }));
       setShowSuccess(true);
       setTimeout(() => setShowSuccess(false), 2500);
       onSaved?.();
@@ -1904,6 +1917,10 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         )}
       </div>
 
+      {studio&&!currentNoteId&&<button type="button" disabled={savingNow} onClick={()=>quickSave(false,true)}
+        className="shrink-0 border-t bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-200 text-sm font-semibold text-left px-4 py-3">
+        {savingNow?"Saving…":"Save & open chat and calls"}
+      </button>}
       {/* Chat panel below canvas in collaborative mode */}
       {currentNoteId && (
         <div className="flex flex-col min-h-0 border-t bg-white dark:bg-zinc-900 shrink-0"
@@ -1927,7 +1944,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
           </div>}
           <div className="flex flex-col min-h-0 grow overflow-auto overscroll-contain [&>section]:shrink-0">
           <button onClick={() => setChatOpen((o) => !o)} className="shrink-0 w-full px-4 py-2 text-left text-sm font-medium flex items-center justify-between hover:bg-zinc-50 dark:hover:bg-zinc-800">
-            <span>Chat {access !== "owner" ? `(${access})` : ""} {viewers.length > 1 ? `· ${viewers.length} online` : ""}</span>
+            <span>{studio?"Chat & calls":"Chat"} {access !== "owner" ? `(${access})` : ""} {viewers.length > 1 ? `· ${viewers.length} online` : ""}</span>
             <span className="text-xs text-zinc-400">{chatOpen ? "Hide" : "Show"}</span>
           </button>
           {sharedId&&<Discussion key={sharedId} note={sharedId} open={chatOpen} messages={messages}/>}

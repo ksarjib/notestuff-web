@@ -34,7 +34,11 @@ function show(mode){
 }
 for(const mode of ['code','preview','both','drag'])byId(mode).onclick=()=>show(mode);
 for(const id of ['less','fit','more'])byId(id).onclick=()=>{
+ const cx=(sheet.scrollLeft+sheet.clientWidth/2)/sheet.scrollWidth;
+ const cy=(sheet.scrollTop+sheet.clientHeight/2)/sheet.scrollHeight;
  zoom=id==='fit'?1:Math.min(10,Math.max(.5,zoom*(id==='more'?1.4:1/1.4)));fit();
+ sheet.scrollLeft=cx*sheet.scrollWidth-sheet.clientWidth/2;
+ sheet.scrollTop=cy*sheet.scrollHeight-sheet.clientHeight/2;
 };
 function message(text,error=false){
  statusLine.textContent=text;statusLine.className=error?'error':'';

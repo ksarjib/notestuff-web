@@ -6,10 +6,10 @@ const shapes=new Map(Object.entries({
  'API gateway':'[API gateway]',Cache:'[(Cache)]',Worker:'[[Worker]]',Client:'[Client]','Event bus':'[[Event bus]]','Load balancer':'{Load balancer}',Cloud:'((Cloud))',
  Service:'[Service]',Database:'[(Database)]',Queue:'[[Queue]]'
 }));
-let scene=null,drag=null;
+let scene=null,drag=null,panning=false;
 function visualMode(){
  const mode=byId('workspace').dataset.mode;
- return editable&&families().includes('Flowchart')&&(mode==='drag'||mode==='both');
+ return !panning&&editable&&families().includes('Flowchart')&&(mode==='drag'||mode==='both');
 }
 let armed=null;
 const hint='Tap a node to rename it. Drag to move it. Tap a shape, then tap the canvas to place it.';
@@ -34,6 +34,10 @@ function dragUI(){
  const flow=editable&&families().includes('Flowchart');
  if(!flow&&byId('workspace').dataset.mode==='drag')show(editable?'both':'preview');
  byId('drag').hidden=!flow;
+ byId('pan').hidden=!flow||byId('workspace').dataset.mode==='preview';
+ if(byId('pan').hidden)panning=false;
+ byId('pan').setAttribute('aria-pressed',String(panning));
+ if(panning)byId('guide').textContent='Swipe to pan. Zoom in with + for more detail. Tap Pan again to edit.';
  byId('auto').hidden=!visualMode()||!layoutLine.test(source.value);
  byId('guide').hidden=!flow||byId('workspace').dataset.mode!=='drag';
  document.body.classList.toggle('moving',visualMode());
@@ -156,7 +160,7 @@ graph.addEventListener('touchstart',e=>{if(visualMode()&&e.target.closest('[data
 const renameBox=byId('rename'),nameInput=byId('nodeName'),renameError=byId('renameError');
 let renameTarget;
 function canRename(){
- return editable && byId('workspace').dataset.mode==='drag' && scene?.version===revision;
+ return !panning && editable && byId('workspace').dataset.mode==='drag' && scene?.version===revision;
 }
 function openRename(el){
  if(!canRename()||renameBox.open||scene.nodes.get(el.dataset.node)?.el!==el)return;
@@ -223,3 +227,21 @@ graph.addEventListener('keydown',e=>{
  const el=e.target.closest('[data-node]');
  if(el&&canRename()&&(e.key==='Enter'||e.key==='F2')){e.preventDefault();openRename(el)}
 });
+
+// Touch and wheel retain the platform's scroll direction. Mouse drags move
+// the paper with the pointer, using the inverse displacement for scroll offsets.
+byId('pan').onclick=()=>{panning=!panning;dragUI()};
+let paperDrag=null;
+sheet.addEventListener('pointerdown',e=>{
+ if(e.pointerType!=='mouse'||e.button!==0||armed||drag||
+   (visualMode()&&e.target.closest('[data-node]')))return;
+ if(sheet.scrollWidth<=sheet.clientWidth&&sheet.scrollHeight<=sheet.clientHeight)return;
+ paperDrag={id:e.pointerId,x:e.clientX,y:e.clientY,left:sheet.scrollLeft,top:sheet.scrollTop};
+ sheet.setPointerCapture(e.pointerId);
+});
+sheet.addEventListener('pointermove',e=>{
+ if(paperDrag?.id!==e.pointerId)return;
+ sheet.scrollLeft=paperDrag.left-(e.clientX-paperDrag.x);
+ sheet.scrollTop=paperDrag.top-(e.clientY-paperDrag.y);
+});
+sheet.addEventListener('lostpointercapture',e=>{if(paperDrag?.id===e.pointerId)paperDrag=null});
