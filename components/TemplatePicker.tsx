@@ -1,9 +1,16 @@
 "use client";
 import {useState,useRef,useEffect} from "react";
 
+import {supabase} from "@/lib/supabase";
+type Personal={name:string;kind:"mermaid"|"flowchart";source:string;notes:string;tools:string};
 import {build,basic,choices,type Spec,type Kind,type Seed} from "../lib/templates";
 
 export default function TemplatePicker({close,create}:{close:()=>void;create:(title:string,items:Seed)=>void}){
+  const [personal,list]=useState<Personal[]>([]);
+  const [error,warn]=useState("");
+  useEffect(()=>{void supabase.from("diagram_templates").select("name,kind,source,notes,tools").order("name").then(({data,error})=>{
+    if(error)warn("Personal templates unavailable.");else list(data as Personal[]);
+  })},[]);
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{dialog.current?.showModal()},[]);
   const [kind,choose]=useState<Kind>("Blank");
@@ -18,6 +25,17 @@ export default function TemplatePicker({close,create}:{close:()=>void;create:(ti
       <div className="p-5 space-y-4 overflow-y-auto">
         <input className={field+" w-full"} aria-label="Note title" placeholder="Note title (optional)" value={title} onChange={e=>rename(e.target.value)}/>
         <div className="grid grid-cols-2 gap-2">{choices.map(k=><button type="button" key={k} aria-pressed={k===kind} onClick={()=>choose(k)} className={field+(k===kind?" border-indigo-500 text-indigo-600 dark:text-indigo-300 font-semibold":"")}>{k}</button>)}</div>
+        {error&&<p role="status">{error}</p>}
+        {personal.length>0&&<section><strong>My templates</strong>
+        {personal.map(t=><div key={t.name} className="flex gap-2 items-center mt-2">
+          <button type="button" className={field+" flex-1 text-left truncate"} onClick={()=>create(title.trim()||t.name,[{id:crypto.randomUUID(),x:0,y:0,type:t.kind,source:t.source,notes:t.notes,tools:t.tools}])}>{t.name} ↗</button>
+          <button type="button" onClick={async()=>{
+            if(!confirm("Delete this template? Existing notes will stay."))return;
+            const {error}=await supabase.from("diagram_templates").delete().eq("name",t.name);
+            if(error)warn("Could not delete template.");else list(prev=>prev.filter(p=>p.name!==t.name));
+          }}>Delete</button>
+        </div>)}</section>}
+        <p className="text-xs opacity-75">Create a personal template from Tools &amp; templates in a Mermaid or Flowchart note.</p>
         {kind==="Tables" && <>
           <div className="flex gap-3 flex-wrap">
             <label>Tables <select className={field} value={tables.length} onChange={e=>set(Array.from({length:+e.target.value},(_,i)=>tables[i]||basic(i)))}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select></label>

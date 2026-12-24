@@ -17,7 +17,7 @@ export function total(rows:Cell[][],column:number){
   return amount.toLocaleString("en-US",{maximumFractionDigits:8});
 }
 
-export type DiagramNote={id:string;type:"mermaid"|"flowchart";x:number;y:number;source:string;notes:string};
+export type DiagramNote={id:string;type:"mermaid"|"flowchart";x:number;y:number;source:string;notes:string;tools?:string};
 export function build(kind:Kind,specs:Spec[],across:boolean){
   if(kind==="Mermaid"||kind==="Flowchart"){
     const note:DiagramNote={id:crypto.randomUUID(),type:kind==="Mermaid"?"mermaid":"flowchart",x:0,y:0,

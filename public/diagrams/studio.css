@@ -28,3 +28,13 @@ summary{padding:10px;font-weight:600;cursor:pointer}
 #notes{font:16px/1.45 system-ui;height:clamp(65px,18vh,160px);border:1px solid var(--line);border-radius:10px}
 @media(max-width:700px){main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1.2fr)}#tip{display:none}header button,select{padding:0 6px}body{gap:5px;padding:3px}}
 @media(max-height:490px){#tip{display:none}.bar{padding:2px 6px}}
+#palette{display:flex;gap:6px;overflow-x:auto;flex:none;padding-bottom:3px}
+#palette button{flex:none;background:var(--tint);min-height:32px}
+#palette button:hover,#custom,#saveTemplate,#connect{background:var(--brand);color:white}
+dialog{width:min(440px,94vw);max-height:90dvh;border:1px solid var(--line);border-radius:16px;background:var(--bg);color:var(--fg);padding:18px}
+dialog::backdrop{background:#10153188}
+dialog strong{font-size:17px}dialog p{color:var(--muted);line-height:1.4}
+dialog input:not([type=checkbox]){padding:10px;border:1px solid var(--line);border-radius:8px;font-size:16px;width:100%;margin-bottom:10px}
+.close{float:right}#checks{margin:12px 0}#checks details{margin:5px 0}#checks label{display:inline-flex;align-items:center;padding:9px;gap:5px}
+#checks input{width:17px;height:17px;accent-color:var(--brand)}
+hr{border:0;border-top:1px solid var(--line);margin:16px 0}

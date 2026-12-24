@@ -43,12 +43,12 @@ function schedule(){
  const version=++revision;
  const raw=source.value.trim();
  const flow=/^(flowchart|graph)\s+(LR|RL|TB|TD|BT)\b/i.test(raw);
- for(const id of ['branch','add','tip'])byId(id).hidden=!editable||!flow;
+ toolbar();
  timer=setTimeout(async()=>{
   if(!raw){graph.replaceChildren();message('Enter Mermaid code or load an example.');return}
   try{
    if(raw.length>20000||raw.split('\n').length>450)throw Error('Please split this diagram into smaller diagrams.');
-   if(/(^\s*(---|click\s|%%\{)|<\s*\/?[a-z]|javascript:|@\{[^}]*img\s*:)/im.test(raw))throw Error('Use plain labels. HTML, directives and interactive links are disabled.');
+   if(/(^\s*(---|click\s|%%\{)|<\s*\/?[a-z]|javascript:|@\{[^}]*img\s*:)/im.test(raw.replaceAll('<<choice>>','')))throw Error('Use plain labels. HTML, directives and interactive links are disabled.');
    if(!window.mermaid)throw Error('Renderer unavailable. Your source is still editable.');
    const {svg}=await mermaid.render('nsDiagram'+(++serial),raw);
    if(version!==revision)return;
@@ -93,16 +93,129 @@ function append(branch){
  const label=branch?'Condition?':'New step',at=source.value.lastIndexOf(label);
  source.setSelectionRange(at,at+label.length);source.scrollTop=source.scrollHeight;
 }
-byId('add').onclick=()=>append(false);byId('branch').onclick=()=>append(true);
+const groups={
+ Flowchart:['Step','Decision','Start / end','Input / output','Connector','Direction'],
+ Architecture:['Service','Database','Queue','Boundary','Dashed link'],
+ Sequence:['Participant','Message','Reply','Alternative','Loop','Note'],
+ 'Data model':['Entity','One to many','One to one'],
+ Classes:['Class','Inheritance','Composition'],
+ States:['State','Transition','Choice'],
+ Planning:['Milestone','Task']
+};
+const snippets={
+ 'Start / end':'Node@([Finish])','Input / output':'Node@[/Input/]','Service':'Service@[Service]','Database':'DB@[(Database)]','Queue':'Queue@[[Queue]]',
+ 'Boundary':'subgraph Group@[Boundary]\n    Service@A --> Service@B\n  end',
+ 'Participant':'participant Actor@ as Service','Message':'Client->>API: Request','Reply':'API-->>Client: Response',
+ 'Alternative':'alt Success\n    API-->>Client: Result\n  else Failure\n    API-->>Client: Error\n  end',
+ 'Loop':'loop Retry\n    Client->>API: Request\n  end','Note':'Note over Client,API: Design note',
+ 'Entity':'ENTITY@ {\n    int id PK\n    string name\n  }','One to many':'PARENT ||--o{ CHILD : contains','One to one':'USER ||--|| PROFILE : owns',
+ 'Class':'class Service@ {\n    +String name\n    +execute()\n  }','Inheritance':'Parent <|-- Child','Composition':'Container *-- Item',
+ 'State':'state "New state" as State@','Transition':'State@ --> Next@ : event','Choice':'state Check@ <<choice>>\n  Check@ --> Accepted@ : yes\n  Check@ --> Rejected@ : no',
+ 'Milestone':'Review :milestone, review@, 2027-01-01, 0d','Task':'Implementation :task@, 2027-01-01, 5d'
+};
+let allowed='',family='',baseKind='',renderKey='';
+function families(){
+ const first=source.value.replace(/^\s*%%.*$/gm,'').trim().split(/\s/)[0];
+ return ({sequenceDiagram:['Sequence'],classDiagram:['Classes'],erDiagram:['Data model'],'stateDiagram-v2':['States'],stateDiagram:['States'],gantt:['Planning']})[first]||
+ (['flowchart','graph',''].includes(first)?baseKind==='flowchart'?['Flowchart','Architecture']:['Architecture','Flowchart']:[]);
+}
+function toolbar(){
+ const active=families();
+ family=active.join('/');
+ const key=JSON.stringify([family,allowed,editable]);
+ if(key===renderKey)return;
+ renderKey=key;
+ const bar=byId('palette');
+ bar.replaceChildren();bar.hidden=!editable;
+ byId('custom').hidden=!editable;
+ byId('tip').hidden=!editable||!active.includes('Flowchart');
+ for(const name of active.flatMap(g=>groups[g])){
+  if(allowed&&!allowed.split(',').includes(name))continue;
+  const b=document.createElement('button');b.textContent=name==='Direction'?'↻ Direction':'+ '+name;
+  if(name==='Step')b.id='add';if(name==='Decision')b.id='branch';
+  b.onclick=()=>insertTool(name);bar.append(b);
+ }
+ bar.hidden=!editable||!bar.children.length;
+}
+function put(value,label){
+ if(!editable||value.length>20000)return;
+ source.value=value;edit('source');show('both');
+ if(label){const i=value.lastIndexOf(label);source.focus();source.setSelectionRange(i,i+label.length);source.scrollTop=source.scrollHeight}
+}
+function insertTool(name){
+ if(!editable)return;
+ if(!source.value.trim())source.value='flowchart TD\n  Start([Start])';
+ if(name==='Step'||name==='Decision')return append(name==='Decision');
+ if(name==='Direction')return put(source.value.replace(/((?:flowchart|graph)\s+)(TD|TB|LR|BT|RL)\b/i,(_,p,d)=>p+({TD:'LR',TB:'LR',LR:'BT',BT:'RL',RL:'TD'}[d.toUpperCase()])));
+ if(name==='Connector'||name==='Dashed link'){
+  const ids=[...new Set([...source.value.matchAll(/(?:^\s*|-->\s*(?:\|[^|]*\|\s*)?|-.->\s*)([A-Za-z_]\w*)(?=\s*(?:[\[({]|--|$))/gm)].map(m=>m[1]).filter(s=>s!=='end'))];
+  for(const id of ['from','to']){
+   const s=byId(id);s.replaceChildren();for(const x of ids)s.add(new Option(x,x));
+  }
+  byId('to').selectedIndex=ids.length-1;
+  byId('connect').disabled=ids.length<2;
+  byId('linkHint').textContent=ids.length<2?'Add two nodes first.':name;
+  byId('link').showModal();return;
+ }
+ let n=1;while(new RegExp('[a-zA-Z]'+n+'\\b').test(source.value))n++;
+ const snippet=snippets[name].replaceAll('@',n);
+ put(source.value.trimEnd()+'\n  '+snippet,snippet);
+}
+byId('connect').onclick=()=>{
+ const label=byId('edge').value.replace(/[^\p{L}\p{N} _-]/gu,'').trim();
+ const op=byId('linkHint').textContent==='Connector'?' --> ':' -.-> ';
+ put(source.value+'\n  '+byId('from').value+op+(label?'|'+label+'| ':'')+byId('to').value);
+ byId('edge').value='';byId('link').close();
+};
+const selectedTools=()=>[...byId('checks').querySelectorAll('input:checked')].map(x=>x.value).join(',')||'-';
+byId('custom').onclick=()=>{
+ const list=byId('checks');list.replaceChildren();
+ const active=families();
+ for(const g of [...active,...Object.keys(groups).filter(g=>!active.includes(g))]){
+  const box=document.createElement('details');box.open=active.includes(g);
+  const title=document.createElement('summary');title.textContent=g;box.append(title);
+  for(const name of groups[g]){
+   const label=document.createElement('label'),check=document.createElement('input');
+   check.type='checkbox';check.value=name;check.checked=!allowed||allowed.split(',').includes(name);
+   label.append(check,name);box.append(label);
+  }
+  list.append(box);
+ }
+ byId('feedback').textContent='';byId('settings').showModal();
+};
+byId('all').onclick=()=>byId('checks').querySelectorAll('input').forEach(x=>x.checked=true);
+byId('none').onclick=()=>byId('checks').querySelectorAll('input').forEach(x=>x.checked=false);
+function applyTools(){
+ if(!editable)return;
+ allowed=selectedTools();toolbar();send({kind:'edit',field:'tools',value:allowed});
+}
+byId('apply').onclick=()=>{applyTools();byId('settings').close()};
+byId('saveTemplate').onclick=()=>{
+ const name=byId('templateName').value.trim();
+ if(!editable||!name){byId('feedback').textContent='Enter a template name.';return}
+ byId('feedback').textContent='Saving…';
+ send({kind:'saveTemplate',name,source:source.value,notes:notes.value,tools:selectedTools()});
+};
+
+document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+
 window.setDiagram=data=>{
+ if(data?.kind==='saved'&&data.id===current){
+  byId('feedback').textContent=data.ok?'Saved to New note.':data.duplicate?'That name is taken. Choose another name.':'Could not save. Check your connection and try again.';
+  if(data.ok)byId('templateName').value='';
+  return;
+ }
  if(data?.kind!=='note'||typeof data.id!=='string')return;
  const initial=!started||data.id!==current;
  current=data.id;editable=!!data.editable;started=true;
  source.readOnly=notes.readOnly=!editable;
+ baseKind=data.type;allowed=typeof data.tools==='string'?data.tools:'';
+ if(!editable||initial)document.querySelectorAll('dialog').forEach(d=>d.close());
  example.hidden=!editable;
  if(initial){graph.replaceChildren();show(editable?'both':'preview');zoom=1;}
  if(!editable)byId('no').click();
  if(source.value!==data.source||initial){source.value=data.source||'';schedule()}
+ toolbar();
  if(notes.value!==data.notes)notes.value=data.notes||'';
 };
 window.addEventListener('message',e=>{if(e.source===parent&&parent!==window)window.setDiagram(e.data)});
