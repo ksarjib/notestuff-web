@@ -12,7 +12,7 @@ function visualMode(){
  return editable&&families().includes('Flowchart')&&(mode==='drag'||mode==='both');
 }
 let armed=null;
-const hint='Drag a node to move it. Drag a shape here or tap a shape and then tap the canvas.';
+const hint='Tap a node to rename it. Drag to move it. Tap a shape, then tap the canvas to place it.';
 function arm(button){
  const next=button===armed?null:button;
  armed?.setAttribute('aria-pressed','false');armed=next;
@@ -84,6 +84,9 @@ function installLayout(svg){
   const [x,y]=Array.isArray(pos)&&pos.length===2&&pos.every(v=>Number.isFinite(v)&&Math.abs(v)<100000)?pos:[ox,oy];
   nodes.set(id,{el,x,y,ox,oy,w:Math.max(1,box.width/2),h:Math.max(1,box.height/2),diamond:!!el.querySelector('polygon')});
   el.dataset.node=id;
+  const texts=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+  while(texts.nextNode()){const t=texts.currentNode;if(t.data.includes("&quot;"))t.data=t.data.replaceAll("&quot;",String.fromCharCode(34))}
+  if(editable)el.setAttribute("tabindex","0");
  }
  const labels=new Map([...svg.querySelectorAll('g.edgeLabel .label[data-id]')].map(l=>[l.dataset.id,l.parentNode]));
  for(const path of svg.querySelectorAll('path.flowchart-link')){
@@ -133,7 +136,7 @@ function move(e){
 function endDrag(e){
  if(!drag||drag.id!==e.pointerId)return;
  const d=drag;drag=null;d.ghost?.remove();
- if(!d.moved)return;
+ if(!d.moved){if(d.node&&e.type==='pointerup')openRename(d.handle);return;}
  const stop=event=>{event.stopImmediatePropagation();event.preventDefault()};
  d.handle.addEventListener('click',stop,{capture:true,once:true});
  setTimeout(()=>d.handle.removeEventListener('click',stop,true),400);
@@ -149,3 +152,74 @@ document.addEventListener('pointerdown',begin);
 document.addEventListener('pointermove',move);
 for(const event of ['pointerup','pointercancel','lostpointercapture'])document.addEventListener(event,endDrag);
 graph.addEventListener('touchstart',e=>{if(visualMode()&&e.target.closest('[data-node]')&&e.cancelable)e.preventDefault()},{passive:false});
+
+const renameBox=byId('rename'),nameInput=byId('nodeName'),renameError=byId('renameError');
+let renameTarget;
+function canRename(){
+ return editable && byId('workspace').dataset.mode==='drag' && scene?.version===revision;
+}
+function openRename(el){
+ if(!canRename()||renameBox.open||scene.nodes.get(el.dataset.node)?.el!==el)return;
+ arm(null);
+ const rows=[...el.querySelectorAll('text .text-outer-tspan')];
+ const label=(rows.length?rows.map(r=>r.textContent).join(' '):el.textContent).trim();
+ renameTarget={id:el.dataset.node,label,version:revision};
+ nameInput.value=label;renameError.textContent='';
+ renameBox.showModal();nameInput.focus();nameInput.select();
+}
+// Replace the display text only. Keep the original ID, shape delimiters and edges.
+function renamedSource(id,label){
+ const quoted='"'+label.replaceAll('"','#quot;')+'"';
+ const pairs=[['(((',')))'],['([','])'],['[(',')]'],['[[',']]'],['[/','/]'],['[\\','\\]'],['((','))'],['{{','}}'],['[',']'],['(',')'],['{','}'],['>',']']];
+ const raw=source.value;
+ let found;
+ for(const line of raw.matchAll(/^.*$/gm)){
+  const s=line[0];
+  if(/^\s*(?:%%|style |class |classDef |linkStyle |subgraph )/.test(s))continue;
+  const token=/[A-Za-z0-9_][\w-]*?(?=(?:--|-\.-|==)|[^\w-]|$)/g;
+  let m;
+  while((m=token.exec(s))){
+   const at=token.lastIndex;
+   if(s[at]==='>'&&s[at-1]==='-')continue;
+   const pair=pairs.find(([left])=>s.startsWith(left,at));
+   if(!pair)continue;
+   const start=at+pair[0].length;
+   let end=start,inside=false;
+   for(;end<s.length;end++){
+    if(s[end]==='"')inside=!inside;
+    if(!inside&&s.startsWith(pair[1],end))break;
+   }
+   if(end>=s.length)break;
+   if(m[0]===id)found=[line.index+start,line.index+end];
+   token.lastIndex=end+pair[1].length;
+  }
+ }
+ if(found)return raw.slice(0,found[0])+quoted+raw.slice(found[1]);
+ if(!/^[A-Za-z0-9_][\w-]*$/.test(id)||renameTarget.label!==id)return null;
+ const at=raw.search(layoutLine);
+ const pos=at<0?raw.length:at;
+ return raw.slice(0,pos)+'\n  '+id+'['+quoted+']\n'+raw.slice(pos);
+}
+async function commitName(){
+ const target=renameTarget,label=nameInput.value.trim();
+ const valid=()=>renameBox.open&&target===renameTarget&&canRename()&&revision===target.version;
+ if(!valid()){renameError.textContent='Diagram changed. Reopen this node to rename it.';return}
+ if(!label||/[<>\x00-\x1f]/.test(label)||/javascript:/i.test(label)){
+  renameError.textContent='Use a plain name without angle brackets.';return;
+ }
+ if(label===target.label){renameBox.close();return}
+ const next=renamedSource(target.id,label);
+ if(!next||next.length>20000||next.split('\n').length>450){
+  renameError.textContent='Cannot safely edit this label here. Use Code.';return;
+ }
+ try{await mermaid.parse(next.replace(layoutLine,''))}
+ catch{renameError.textContent='Mermaid could not parse this label. Try a simpler name.';return}
+ if(!valid()){renameError.textContent='Diagram changed. Reopen this node to rename it.';return}
+ renameBox.close();source.value=next;edit('source');
+}
+byId('renameSave').onclick=commitName;
+nameInput.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();commitName()}};
+graph.addEventListener('keydown',e=>{
+ const el=e.target.closest('[data-node]');
+ if(el&&canRename()&&(e.key==='Enter'||e.key==='F2')){e.preventDefault();openRename(el)}
+});
