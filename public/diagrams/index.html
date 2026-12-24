@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<title>Diagram studio</title>
+<link rel="stylesheet" href="studio.css">
+<script defer src="mermaid.min.js"></script>
+<script defer src="studio.js"></script>
+</head>
+<body>
+<header>
+<select aria-label="Load example" id="example"><option value="">Load example…</option></select>
+<button id="code" aria-pressed="false">Code</button>
+<button id="preview" aria-pressed="false">Preview</button>
+<button id="both" aria-pressed="true">Split</button>
+<button id="custom" hidden>Tools & templates</button></header>
+<dialog id="settings"><button class="close" aria-label="Close">×</button><strong>Customize tools</strong>
+<p>Tools appear when the diagram supports them.</p>
+<button id="all">Select all</button> <button id="none">Clear all</button>
+<div id="checks"></div>
+<button id="apply">Apply to this note</button>
+<hr><strong>My templates</strong>
+<p>Save a personal copy of the source, design notes and selected tools. Find it under New note.</p>
+<input id="templateName" placeholder="Template name" maxlength="60" aria-label="Template name">
+<button id="saveTemplate">Save template</button><p role="status" id="feedback"></p></dialog>
+<dialog id="link"><button class="close" aria-label="Cancel">×</button><strong id="linkHint"></strong>
+<p><label>From <select id="from"></select></label> <label>To <select id="to"></select></label></p>
+<input id="edge" placeholder="Optional label" maxlength="50"><button id="connect">Connect</button></dialog>
+<div id="palette" hidden></div>
+<div id="replace" hidden>Replace the current diagram? Your design notes will stay.
+<button id="yes">Replace</button> <button id="no">Cancel</button></div>
+<main id="workspace">
+<section id="editor">
+<div class="bar"><strong>Mermaid source</strong></div>
+<textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Mermaid source" maxlength="20000"></textarea>
+<div id="tip">Connect steps with A --&gt; B. Use A{Decision?} for a branch.</div>
+</section>
+<section id="visual">
+<div class="bar"><strong>Preview</strong><button id="less" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="more" aria-label="Zoom in">+</button></div>
+<div id="message" role="status">Preparing preview…</div>
+<div id="sheet"><div id="graph"></div></div>
+</section>
+</main>
+<details id="decisions"><summary>Design notes</summary>
+<textarea id="notes" aria-label="Design notes" placeholder="Assumptions, trade-offs, open questions and next steps…" maxlength="12000"></textarea></details>
+</body></html>

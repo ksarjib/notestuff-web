@@ -1,0 +1,17 @@
+{
+  "name": "NoteStuff",
+  "short_name": "NoteStuff",
+  "id": "/notes",
+  "start_url": "/notes",
+  "scope": "/notes",
+  "display": "standalone",
+  "theme_color": "#4f46e5",
+  "background_color": "#ffffff",
+  "icons": [
+    {
+      "src": "/notes-app.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

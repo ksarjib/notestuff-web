@@ -1,0 +1,17 @@
+{
+  "name": "My Day",
+  "short_name": "My Day",
+  "id": "/myday",
+  "start_url": "/myday",
+  "scope": "/myday",
+  "display": "standalone",
+  "theme_color": "#be4b38",
+  "background_color": "#ffffff",
+  "icons": [
+    {
+      "src": "/myday-app.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
