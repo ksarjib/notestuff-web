@@ -9,8 +9,8 @@ export function rebase<T extends Item>(base: T[], local: T[], remote: T[]): T[] 
   const kept = remote.filter(o => !original.has(o.id) || mine.has(o.id)).map(o => {
     const edit = mine.get(o.id);
     const prior = original.get(o.id);
-    if (edit && prior && "type" in prior && prior.type === "sticky" &&
-        "type" in edit && edit.type === "sticky" && "type" in o && o.type === "sticky") {
+    if (edit && prior && "type" in prior && (prior.type === "sticky" || prior.type === "mermaid" || prior.type === "flowchart") &&
+        "type" in edit && edit.type === prior.type && "type" in o && o.type === prior.type) {
       const merged = {...o};
       for (const key of Object.keys(edit) as (keyof T)[]) {
         if (edit[key] !== prior[key]) merged[key] = edit[key];

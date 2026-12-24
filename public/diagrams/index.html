@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<title>Diagram studio</title>
+<link rel="stylesheet" href="studio.css">
+<script defer src="mermaid.min.js"></script>
+<script defer src="studio.js"></script>
+</head>
+<body>
+<header>
+<select aria-label="Load example" id="example"><option value="">Load example…</option></select>
+<button id="code" aria-pressed="false">Code</button>
+<button id="preview" aria-pressed="false">Preview</button>
+<button id="both" aria-pressed="true">Split</button>
+</header>
+<div id="replace" hidden>Replace the current diagram? Your design notes will stay.
+<button id="yes">Replace</button> <button id="no">Cancel</button></div>
+<main id="workspace">
+<section id="editor">
+<div class="bar"><strong>Mermaid source</strong><button id="add">+ Step</button><button id="branch">+ Decision</button></div>
+<textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Mermaid source" maxlength="20000"></textarea>
+<div id="tip">Connect steps with A --&gt; B. Use A{Decision?} for a branch.</div>
+</section>
+<section id="visual">
+<div class="bar"><strong>Preview</strong><button id="less" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="more" aria-label="Zoom in">+</button></div>
+<div id="message" role="status">Preparing preview…</div>
+<div id="sheet"><div id="graph"></div></div>
+</section>
+</main>
+<details id="decisions"><summary>Design notes</summary>
+<textarea id="notes" aria-label="Design notes" placeholder="Assumptions, trade-offs, open questions and next steps…" maxlength="12000"></textarea></details>
+</body></html>

@@ -1,8 +1,10 @@
 import {useBack} from "../lib/useBack";
 import {useState} from "react";
-import {ChevronRight,FolderOpen,FileText,ListChecks,Table2,Wallet,Users,CalendarDays} from "lucide-react";
+import {Network,Workflow,ChevronRight,FolderOpen,FileText,ListChecks,Table2,Wallet,Users,CalendarDays} from "lucide-react";
 import {categories,category,type Category,type Summary} from "../lib/noteKinds";
 export const paint={
+ "Mermaid":[Network,"#4338ca","#e9e7ff"],
+ "Flowchart":[Workflow,"#0e7490","#cffafe"],
  "Freeform":[FileText,"#4f46e5","#eeedff"],
  "Checklist":[ListChecks,"#047857","#d8f8ec"],
  "Tables":[Table2,"#0369a1","#dff2ff"],

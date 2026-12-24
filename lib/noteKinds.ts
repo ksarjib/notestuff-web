@@ -1,9 +1,11 @@
-export const categories=["Freeform","Checklist","Tables","Expense tracker","Meeting notes","Weekly planner"] as const;
+export const categories=["Freeform","Checklist","Tables","Expense tracker","Meeting notes","Weekly planner","Mermaid","Flowchart"] as const;
 export type Category=typeof categories[number];
 export type Summary={id:string;title:string;updated_at:string;tags?:string[];first?:string;caption?:string;heading?:string;check?:string;second?:string;third?:string};
 export function category(n:Partial<Summary>):Category{
  const saved=categories.find(k=>n.tags?.includes("notestuff:type:"+k));
  if(saved)return saved;
+ if(n.first==="mermaid")return "Mermaid";
+ if(n.first==="flowchart")return "Flowchart";
  if(n.first==="table"){
   if(n.check==="true"||n.caption==="Checklist")return "Checklist";
   if(n.caption==="Expenses")return "Expense tracker";

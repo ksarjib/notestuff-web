@@ -1,7 +1,7 @@
 export type Cell = {text:string; sum?:boolean; checkbox?:boolean};
 export type Spec = {name:string; headers:string[]; rows:number; sums:number[]; check?:boolean; days?:boolean};
 export type Seed = ReturnType<typeof build>;
-export const choices = ["Blank","Checklist","Tables","Expense tracker","Meeting notes","Weekly planner"] as const;
+export const choices = ["Blank","Checklist","Tables","Expense tracker","Meeting notes","Weekly planner","Mermaid","Flowchart"] as const;
 export type Kind = typeof choices[number];
 export const basic = (i:number):Spec=>({name:"Table "+(i+1),headers:["Item","Value"],rows:4,sums:[1]});
 const days = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
@@ -17,7 +17,25 @@ export function total(rows:Cell[][],column:number){
   return amount.toLocaleString("en-US",{maximumFractionDigits:8});
 }
 
+export type DiagramNote={id:string;type:"mermaid"|"flowchart";x:number;y:number;source:string;notes:string};
 export function build(kind:Kind,specs:Spec[],across:boolean){
+  if(kind==="Mermaid"||kind==="Flowchart"){
+    const note:DiagramNote={id:crypto.randomUUID(),type:kind==="Mermaid"?"mermaid":"flowchart",x:0,y:0,
+      source:kind==="Mermaid"?`flowchart LR
+  UI[Web + mobile] --> API[API gateway]
+  API --> Orders[Order service]
+  Orders --> DB[(PostgreSQL)]
+  Orders --> Events[(Kafka)]
+  Events --> Worker[Shipping worker]
+  Worker --> Vendor[Carrier API]`:`flowchart TD
+  A([Request received]) --> B{Valid input?}
+  B -->|No| C[Return validation errors]
+  B -->|Yes| D[Process request]
+  D --> E{Successful?}
+  E -->|Yes| F([Done])
+  E -->|No| G[Log and retry]`,notes:""};
+    return [note];
+  }
   if(kind==="Blank") return [];
   if(kind==="Meeting notes") return ["Agenda","Decisions","Action items"].map((title,i)=>({
     type:"sticky" as const,id:crypto.randomUUID(),x:16,y:18+i*170,width:290,height:150,

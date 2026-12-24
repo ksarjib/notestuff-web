@@ -1,4 +1,6 @@
 "use client";
+import DiagramEditor from "./DiagramEditor";
+import type {DiagramNote} from "../lib/templates";
 import {noteLink} from "../lib/products";
 import Discussion from "./NoteCallPanel";
 import { flushSync } from "react-dom";
@@ -75,7 +77,7 @@ function enclosedRuns(pixels:Uint8ClampedArray,w:number,h:number,x:number,y:numb
   return runs;
 }
 
-type CanvasObject =
+type CanvasObject = DiagramNote
   | { id: string; type: "rect"; x: number; y: number; width: number; height: number; diagram?:Diagram; spans?:number[]; fill: string }
   | { id: string; type: "circle"; x: number; y: number; radius: number; fill: string }
   | { id: string; type: "oval"; x: number; y: number; radiusX: number; radiusY: number; fill: string }
@@ -760,7 +762,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     if (!canEdit || tool!=="select" || !id) return;
     if (objects.some(o=>o.id===id && "points" in o)) node.position({x:0,y:0});
     setObjects(prev=>prev.map((o):CanvasObject=>{
-      if (o.id!==id || o.type==="table") return o;
+      if (o.id!==id || o.type==="table" || !("radius" in o || "width" in o || "points" in o || o.type==="oval" || o.type==="text")) return o;
       if ("points" in o) return {...o,points:o.points.map((v,i)=>i%2 ? y+v*sy : x+v*sx)};
       if ("width" in o) return {...o,x,y,width:o.width*sx,height:o.height*sy};
       if (o.type==="oval") return {...o,x,y,radiusX:o.radiusX*sx,radiusY:o.radiusY*sy};
@@ -1181,6 +1183,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
   });
 
   const first=objects[0];
+  const studio=first?.type==="mermaid"||first?.type==="flowchart"?first:null;
   const tasks=objects.length===1&&first?.type==="table"&&first.cols===2&&first.cells[0]?.[0]?.checkbox?first:null;
   const kind=(templateTag||savedKind||autoTag(objects)).replace("notestuff:type:","");
   const [dateCell,pickDate]=useState<{id:string;r:number;c:number;value:string}|null>(null);
@@ -1195,7 +1198,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     return ()=>{clearInterval(timer);window.removeEventListener("focus",refresh)};
   },[kind]);
   const free=!tasks&&(!kind||kind==="Freeform");
-  const allowed=free?null:tasks?[]:kind==="Meeting notes"?["select","text","heading","bullet","sticky"]:["select","table"];
+  const allowed=studio?[]:free?null:tasks?[]:kind==="Meeting notes"?["select","text","heading","bullet","sticky"]:["select","table"];
   const context=tool==="select"?objects.find(o=>o.id===selectedId)?.type||"":tool;
   const ink=["brush","pencil","freehand","line","arrow","doubleArrow","curve"].includes(context);
   const stroke=ink||["text","heading","bullet"].includes(context);
@@ -1591,12 +1594,12 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             <Users size={18} /><span className="text-xs lg:hidden">Invite</span>
           </button>
 
-          <button title="Snapshot" onClick={takeSnapshot} className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
+          {!studio&&<><button title="Snapshot" onClick={takeSnapshot} className="p-2 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-300">
             <Camera size={18} /><span className="text-xs lg:hidden">Snapshot</span>
           </button>
           <button disabled={!canEdit} title="Clear" onClick={()=>{if(tasks){if(confirm("Remove all checklist items?"))updateTable(tasks.id,t=>withTasks(t,[]))}else if(confirm("Clear the note canvas?"))clearCanvas()}} className="p-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 dark:bg-red-900/30 dark:text-red-300">
             <Trash2 size={18} /><span className="text-xs lg:hidden">Clear</span>
-          </button>
+          </button></>}
         </div>
         {showShapes&&<div ref={shapesMenuRef} className="absolute z-40 top-full left-2 w-64 max-w-[95vw] max-h-[36dvh] overflow-auto grid grid-cols-6 gap-1 p-2 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-xl">
         {shapeTools.map(s=><button key={s.id} aria-label={s.label} title={s.label} className="grid place-items-center h-9 rounded-lg bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 hover:bg-indigo-100" onClick={()=>selectShape(s.id)}>
@@ -1633,7 +1636,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
         </div></div>
       </div>}
       <div ref={splitRef} className="flex flex-1 min-h-0 flex-col">
-      <div ref={containerRef} className={"flex-1 min-h-0 min-w-0 relative overflow-auto overscroll-contain bg-white p-1 "+(tasks?"dark:bg-zinc-950":"")}>
+      <div ref={containerRef} className={"flex-1 min-h-0 min-w-0 relative overflow-auto overscroll-contain bg-white p-1 "+(studio?"pt-10 dark:bg-zinc-950":tasks?"dark:bg-zinc-950":"")}>
         {!canEdit && (
           <div className="absolute top-2 left-2 z-10 bg-amber-100 text-amber-800 text-xs px-2 py-1 rounded-full">Read-only</div>
         )}
@@ -1651,7 +1654,10 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             </div>
           )}
         </div>
-        {tasks?<Checklist table={tasks} editable={canEdit} change={rows=>updateTable(tasks.id,t=>withTasks(t,rows))}/>:<Stage
+        {studio?<DiagramEditor key={studio.id} note={studio} editable={canEdit} change={(field,value)=>{
+          if(!canEdit)return;
+          setObjects(prev=>prev.map(item=>item.id===studio.id&&(item.type==="mermaid"||item.type==="flowchart")?{...item,[field]:value}:item));
+        }}/>:tasks?<Checklist table={tasks} editable={canEdit} change={rows=>updateTable(tasks.id,t=>withTasks(t,rows))}/>:<Stage
           ref={stageRef}
           width={paperWidth} height={paperHeight}
 
@@ -1688,6 +1694,7 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
               ctx.fillStrokeShape(shape);
             }}/>:null)}
             {visible.map((obj) => {
+              if(obj.type==="mermaid"||obj.type==="flowchart")return null;
               if(obj.type==="rect"&&(obj.spans||obj.id==="canvas-background"))return null;
               const common = { id: obj.id, dragDistance: 6, onTransformEnd: (e:Konva.KonvaEventObject<Event>)=>finishTransform(e.target), draggable: canEdit && tool === "select" && !resizing, onClick: () => handleSelect(obj.id), onTap: () => handleSelect(obj.id), onContextMenu: (e: any) => handleContextMenu(e, obj.id) };
               if(obj.type==="rect"&&obj.diagram&&diagrams[obj.diagram])return <Group key={obj.id} {...common} x={obj.x} y={obj.y}>
@@ -2086,4 +2093,3 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
     </div>
   );
 }
-
