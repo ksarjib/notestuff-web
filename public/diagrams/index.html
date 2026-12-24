@@ -17,7 +17,7 @@
 <button id="preview" aria-pressed="false">Preview</button>
 <button id="both" aria-pressed="true">Split</button>
 <button id="custom" hidden>Tools & templates</button></header>
-<dialog id="rename" aria-labelledby="renameTitle"><strong id="renameTitle">Rename node</strong><p><label for="nodeName">Display name</label></p><input id="nodeName" maxlength="240" autocomplete="off" enterkeyhint="done"><div id="renameError" role="alert"></div><button class="close" style="float:none">Cancel</button> <button id="renameSave" style="background:var(--brand);color:white">Rename</button></dialog>
+<dialog id="rename" aria-labelledby="renameTitle"><strong id="renameTitle">Edit node</strong><p><label for="nodeName">Display name</label></p><input id="nodeName" maxlength="240" autocomplete="off" enterkeyhint="done"><div id="renameError" role="alert"></div><button class="close" style="float:none">Cancel</button> <button id="removeNode" style="color:#dc5252">Delete</button> <button id="renameSave" style="background:var(--brand);color:white">Rename</button></dialog>
 <dialog id="settings"><button class="close" aria-label="Close">×</button><strong>Customize tools</strong>
 <p>Tools appear when the diagram supports them.</p>
 <button id="all">Select all</button> <button id="none">Clear all</button>
@@ -47,4 +47,17 @@
 </main>
 <details id="decisions"><summary>Design notes</summary>
 <textarea id="notes" aria-label="Design notes" placeholder="Assumptions, trade-offs, open questions and next steps…" maxlength="12000"></textarea></details>
+<dialog id="deleteBox" aria-labelledby="deleteTitle">
+<strong id="deleteTitle">Delete node?</strong>
+<p id="deletePlan"></p>
+<div id="firstOptions" hidden>
+<label for="firstChoice">What should come first?</label>
+<select id="firstChoice" style="display:block;width:100%;max-width:none;margin:8px 0"></select>
+<div id="newFirst" hidden><label for="firstName">New starting element</label>
+<input id="firstName" maxlength="120" placeholder="Name"></div>
+</div>
+<p id="linkPlan"></p><p role="alert" id="deleteError"></p>
+<button id="cancelDelete">Cancel</button>
+<button id="confirmDelete" style="background:#bb293c;color:white">Delete node</button>
+</dialog>
 </body></html>

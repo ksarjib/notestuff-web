@@ -12,7 +12,7 @@ function visualMode(){
  return !panning&&editable&&families().includes('Flowchart')&&(mode==='drag'||mode==='both');
 }
 let armed=null;
-const hint='Tap a node to rename it. Drag to move it. Tap a shape, then tap the canvas to place it.';
+const hint='Tap a node to rename or delete it. Drag to move it. Tap a shape, then tap the canvas to place it.';
 function arm(button){
  const next=button===armed?null:button;
  armed?.setAttribute('aria-pressed','false');armed=next;
@@ -169,7 +169,7 @@ function openRename(el){
  const label=(rows.length?rows.map(r=>r.textContent).join(' '):el.textContent).trim();
  renameTarget={id:el.dataset.node,label,version:revision};
  nameInput.value=label;renameError.textContent='';
- renameBox.showModal();nameInput.focus();nameInput.select();
+ renameBox.showModal();byId('renameSave').focus();
 }
 // Replace the display text only. Keep the original ID, shape delimiters and edges.
 function renamedSource(id,label){
@@ -245,3 +245,138 @@ sheet.addEventListener('pointermove',e=>{
  sheet.scrollTop=paperDrag.top-(e.clientY-paperDrag.y);
 });
 sheet.addEventListener('lostpointercapture',e=>{if(paperDrag?.id===e.pointerId)paperDrag=null});
+
+// Work on the original lines so unrelated formatting, subgraphs and labels survive.
+// Split chains only at the removed vertex. Never rewrite syntax we cannot account for.
+function removalPlan(raw,id){
+ const before=[],after=[],kept=[],lines=[],seen=new Set();
+ const fail=()=>{throw Error('This diagram uses advanced syntax. Delete this node in Code to preserve its links.')};
+ const layout=savedLayout();
+ for(const line of raw.split('\n')){
+  if(layoutLine.test(line))continue;
+  const s=line.trim();
+  if(!s||/^(?:%%|flowchart\s|graph\s|subgraph\s|end$|direction\s|classDef\s)/.test(s)){lines.push(line);continue}
+  if(/^style\s/.test(s)){if(s.split(/\s+/)[1]!==id)lines.push(line);continue}
+  if(/^(linkStyle|class|click)\s/.test(s))fail();
+  const nodes=[],links=[];
+  let rest=s.replace(/;$/,'').trim();
+  while(rest){
+   const key=rest.match(/^[\w]+(?:-[\w]+)*/)?.[0];
+   if(!key)fail();
+   seen.add(key);
+   rest=rest.slice(key.length);
+   let token=key;
+   const pair=[['(((',')))'],['([','])'],['[(',')]'],['[[',']]'],['[/','/]'],['[\\','\\]'],['((','))'],['{{','}}'],['[',']'],['(',')'],['{','}'],['>',']']].find(([open])=>rest.startsWith(open));
+   if(pair){
+    let i=pair[0].length,quoted=false;
+    while(i<rest.length){
+     if(rest[i]==='"')quoted=!quoted;
+     if(!quoted&&rest.startsWith(pair[1],i))break;
+     i++;
+    }
+    if(i===rest.length)fail();
+    const n=i+pair[1].length;
+    token+=rest.slice(0,n);rest=rest.slice(n);
+   }
+   nodes.push({key,token});rest=rest.trimStart();
+   if(!rest)break;
+   const edge=rest.match(/^(?:-\.->|==>|-->|--\s+[^;|]+?\s+-->)(?:\s*\|[^|]*\|)?/);
+   if(!edge)fail();
+   links.push(edge[0]);rest=rest.slice(edge[0].length).trimStart();
+   if(!rest)fail();
+  }
+  for(let i=0;i<links.length;i++){
+   const a=nodes[i].key,b=nodes[i+1].key,link=links[i];
+   if(a===id&&b===id)continue;
+   if(a===id)after.push({key:b,link});
+   else if(b===id)before.push({key:a,link});
+   else kept.push([a,b]);
+  }
+  if(!nodes.some(n=>n.key===id)){lines.push(line);continue}
+  let chunk='';
+  nodes.forEach(({key,token},i)=>{
+   if(key===id){if(chunk)lines.push('  '+chunk);chunk=''}
+   else chunk+=(chunk?' '+links[i-1]+' ':'')+token;
+  });
+  if(chunk)lines.push('  '+chunk);
+ }
+ if(!seen.has(id)||[...scene.nodes.keys()].some(k=>!seen.has(k)))fail();
+ return {before,after,lines,kept,layout,seen,id};
+}
+const deletion=byId('deleteBox'),firstChoice=byId('firstChoice'),firstName=byId('firstName');
+let pendingDelete;
+function nodeLabel(id){
+ const el=scene?.nodes.get(id)?.el;
+ return el?.textContent.trim()||id;
+}
+function proposedLinks(plan,choice){
+ const inputs=plan.before.length?plan.before:choice?[{key:choice,link:'-->'}]:[];
+ const used=new Set(plan.kept.map(([a,b])=>a+' '+b)),result=[];
+ for(const a of inputs)for(const b of plan.after){
+  const key=a.key+' '+b.key;
+  if(a.key===b.key||used.has(key))continue;
+  used.add(key);
+  const link=plan.after.length>1||a.link==='-->'?b.link:a.link;
+  result.push({a:a.key,b:b.key,link});
+ }
+ return result;
+}
+function deletePreview(){
+ const plan=pendingDelete;
+ const fresh=firstChoice.value==='@new';
+ byId('newFirst').hidden=!fresh;
+ const links=proposedLinks(plan,firstChoice.value);
+ const label=k=>k==='@new'?'New start':nodeLabel(k);
+ byId('linkPlan').textContent=links.length?'Connect '+links.map(e=>label(e.a)+' → '+label(e.b)).join(', '):
+ !plan.before.length&&plan.after.length?'No links will be added between the remaining branches.':'No new links needed.';
+}
+byId('removeNode').onclick=()=>{
+ if(!canRename()||renameTarget.version!==revision){renameError.textContent='Diagram changed. Tap the node again.';return}
+ try{pendingDelete=removalPlan(source.value,renameTarget.id)}catch(e){renameError.textContent=e.message;return}
+ const plan=pendingDelete;
+ plan.version=revision;
+ renameBox.close();
+ byId('deleteTitle').textContent='Delete “'+renameTarget.label+'”?';
+ byId('deletePlan').textContent=plan.before.length?'Remove this node and reconnect its neighbors.':'This node has no incoming links.';
+ byId('firstOptions').hidden=!!plan.before.length;
+ firstChoice.replaceChildren(new Option('None — keep branches separate',''));
+ if(!plan.before.length){
+  for(const key of new Set(plan.after.map(e=>e.key)))firstChoice.add(new Option(nodeLabel(key),key));
+  firstChoice.add(new Option('New starting element…','@new'));
+ }
+ firstName.value='';byId('deleteError').textContent='';
+ deletePreview();deletion.showModal();
+};
+firstChoice.onchange=deletePreview;
+byId('cancelDelete').onclick=()=>deletion.close();
+byId('confirmDelete').onclick=async()=>{
+ const plan=pendingDelete;
+ const valid=()=>deletion.open&&plan===pendingDelete&&canRename()&&plan.version===revision;
+ const error=msg=>{byId('deleteError').textContent=msg};
+ if(!valid())return error('Diagram changed. Cancel and tap the node again.');
+ const {lines,layout,seen,id}=plan;
+ const out=lines.slice(),positions=new Map(layout);
+ let start=firstChoice.value;
+ if(start==='@new'){
+  const name=firstName.value.trim();
+  if(!name||/[<>]/.test(name)||/javascript:/i.test(name))return error('Enter a plain name for the new start.');
+  let i=1;while(seen.has('Start'+i))i++;
+  start='Start'+i;
+  out.push('  '+start+'(["'+name.replaceAll('"','#quot;')+'"])');
+  if(positions.has(id))positions.set(start,positions.get(id));
+ }
+ positions.delete(id);
+ const links=proposedLinks(plan,start);
+ if(links.length+plan.kept.length>300)return error('Too many new connections. Edit this branch in Code.');
+ for(const e of links)out.push('  '+e.a+' '+e.link+' '+e.b);
+ if(positions.size)out.push('%% NoteStuff layout '+JSON.stringify([...positions]));
+ const next=out.join('\n');
+ if(next.length>20000||out.length>450)return error('Diagram too large. Edit this branch in Code.');
+ try{
+  const diagram=await mermaid.mermaidAPI.getDiagramFromText(next.replace(layoutLine,''));
+  const vertices=diagram.db.getVertices();
+  if(vertices.has(id)||[...seen].some(k=>k!==id&&!vertices.has(k)))throw Error();
+ }catch{return error('Unable to preserve the other nodes. Nothing changed. Try Code.')}
+ if(!valid())return error('Diagram changed. Cancel and tap the node again.');
+ deletion.close();source.value=next;edit('source');
+};
