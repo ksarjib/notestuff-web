@@ -8,11 +8,12 @@
 <link rel="stylesheet" href="studio.css">
 <script defer src="mermaid.min.js"></script>
 <script defer src="studio.js"></script>
+<script defer src="drag.js"></script>
 </head>
 <body>
 <header>
 <select aria-label="Load example" id="example"><option value="">Load example…</option></select>
-<button id="code" aria-pressed="false">Code</button>
+<button hidden id="drag" aria-pressed="false">Drag & drop</button><button id="code" aria-pressed="false">Code</button>
 <button id="preview" aria-pressed="false">Preview</button>
 <button id="both" aria-pressed="true">Split</button>
 <button id="custom" hidden>Tools & templates</button></header>
@@ -31,14 +32,14 @@
 <div id="palette" hidden></div>
 <div id="replace" hidden>Replace the current diagram? Your design notes will stay.
 <button id="yes">Replace</button> <button id="no">Cancel</button></div>
-<main id="workspace">
+<div id="guide" hidden>Drag a shape onto the canvas or move a node. Use Connector to link nodes.</div><main id="workspace">
 <section id="editor">
 <div class="bar"><strong>Mermaid source</strong></div>
 <textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Mermaid source" maxlength="20000"></textarea>
 <div id="tip">Connect steps with A --&gt; B. Use A{Decision?} for a branch.</div>
 </section>
 <section id="visual">
-<div class="bar"><strong>Preview</strong><button id="less" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="more" aria-label="Zoom in">+</button></div>
+<div class="bar"><strong>Preview</strong><button hidden id="auto">Auto layout</button><button id="less" aria-label="Zoom out">−</button><button id="fit">Fit</button><button id="more" aria-label="Zoom in">+</button></div>
 <div id="message" role="status">Preparing preview…</div>
 <div id="sheet"><div id="graph"></div></div>
 </section>

@@ -28,10 +28,11 @@ function fit(){
 new ResizeObserver(fit).observe(sheet);
 function show(mode){
  byId('workspace').dataset.mode=mode;
- for(const key of ['code','preview','both'])byId(key).setAttribute('aria-pressed',String(mode===key));
+ dragUI();
+ for(const key of ['code','preview','both','drag'])byId(key).setAttribute('aria-pressed',String(mode===key));
  requestAnimationFrame(fit);
 }
-for(const mode of ['code','preview','both'])byId(mode).onclick=()=>show(mode);
+for(const mode of ['code','preview','both','drag'])byId(mode).onclick=()=>show(mode);
 for(const id of ['less','fit','more'])byId(id).onclick=()=>{
  zoom=id==='fit'?1:Math.min(10,Math.max(.5,zoom*(id==='more'?1.4:1/1.4)));fit();
 };
@@ -41,7 +42,7 @@ function message(text,error=false){
 function schedule(){
  clearTimeout(timer);
  const version=++revision;
- const raw=source.value.trim();
+ const raw=source.value.replace(layoutLine,'').trim();
  const flow=/^(flowchart|graph)\s+(LR|RL|TB|TD|BT)\b/i.test(raw);
  toolbar();
  timer=setTimeout(async()=>{
@@ -60,7 +61,7 @@ function schedule(){
     for(const a of Array.from(el.attributes))if(/^on/i.test(a.name)||a.localName==='href'&&!a.value.startsWith('#'))el.removeAttribute(a.name);
    }
    root.removeAttribute('height');
-   graph.replaceChildren(document.importNode(root,true));message('');fit();
+   graph.replaceChildren(document.importNode(root,true));installLayout(graph.firstElementChild);message('');fit();
   }catch(e){
    if(version!==revision)return;
    document.getElementById('dnsDiagram'+serial)?.remove();
@@ -120,6 +121,7 @@ function families(){
  (['flowchart','graph',''].includes(first)?baseKind==='flowchart'?['Flowchart','Architecture']:['Architecture','Flowchart']:[]);
 }
 function toolbar(){
+ dragUI();
  const active=families();
  family=active.join('/');
  const key=JSON.stringify([family,allowed,editable]);
@@ -133,13 +135,14 @@ function toolbar(){
   if(allowed&&!allowed.split(',').includes(name))continue;
   const b=document.createElement('button');b.textContent=name==='Direction'?'↻ Direction':'+ '+name;
   if(name==='Step')b.id='add';if(name==='Decision')b.id='branch';
+  if(shapes.has(name))b.dataset.shape=name;
   b.onclick=()=>insertTool(name);bar.append(b);
  }
  bar.hidden=!editable||!bar.children.length;
 }
 function put(value,label){
  if(!editable||value.length>20000)return;
- source.value=value;edit('source');show('both');
+ source.value=value;edit('source');if(byId('workspace').dataset.mode!=='drag')show('both');
  if(label){const i=value.lastIndexOf(label);source.focus();source.setSelectionRange(i,i+label.length);source.scrollTop=source.scrollHeight}
 }
 function insertTool(name){
