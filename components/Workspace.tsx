@@ -71,7 +71,8 @@ export default function Workspace({product}:{product:Product}) {
   const leave = useRef<(() => Promise<boolean>) | null>(null);
   const [creatingFolder,pickTemplate]=useState<string|null>(null);
   const [seed,setSeed]=useState<Seed>();
-  useEffect(()=>{if(seed) setSeed(undefined)},[seed]);
+  // Keep the seed through the asynchronous Canvas import on first open.
+  useEffect(()=>{if(view!=="canvas"||currentNoteId)setSeed(undefined)},[view,currentNoteId]);
   const [editorVersion, resetEditor] = useState(0);
   const [resolved, setResolved] = useState(false);
   const [targetFolder,setTargetFolder] = useState("");

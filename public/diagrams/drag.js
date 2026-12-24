@@ -3,6 +3,7 @@
 const layoutLine=/^%% NoteStuff layout (.*)$/m;
 const shapes=new Map(Object.entries({
  Step:'[New step]',Decision:'{Condition?}','Start / end':'([Start])','Input / output':'[/Input/]',
+ 'API gateway':'[API gateway]',Cache:'[(Cache)]',Worker:'[[Worker]]',Client:'[Client]','Event bus':'[[Event bus]]','Load balancer':'{Load balancer}',Cloud:'((Cloud))',
  Service:'[Service]',Database:'[(Database)]',Queue:'[[Queue]]'
 }));
 let scene=null,drag=null;
@@ -10,7 +11,26 @@ function visualMode(){
  const mode=byId('workspace').dataset.mode;
  return editable&&families().includes('Flowchart')&&(mode==='drag'||mode==='both');
 }
+let armed=null;
+const hint='Drag a node to move it. Drag a shape here or tap a shape and then tap the canvas.';
+function arm(button){
+ const next=button===armed?null:button;
+ armed?.setAttribute('aria-pressed','false');armed=next;
+ armed?.setAttribute('aria-pressed','true');
+ byId('guide').textContent=armed?'Tap the canvas to place '+armed.dataset.shape+'. Tap the tool again to cancel.':hint;
+}
+sheet.addEventListener('click',e=>{
+ if(!armed||!visualMode()||scene?.version!==revision||e.target.closest('[data-node]'))return;
+ place(e,armed.dataset.shape);arm(null);
+});
+function place(e,name){
+ let i=1;while(source.value.includes('Node'+i))i++;
+ const id='Node'+i,p=point(e);
+ scene.nodes.set(id,{x:p.x,y:p.y});
+ if(!saveLayout('\n  '+id+shapes.get(name)))scene.nodes.delete(id);
+}
 function dragUI(){
+ arm(null);
  const flow=editable&&families().includes('Flowchart');
  if(!flow&&byId('workspace').dataset.mode==='drag')show(editable?'both':'preview');
  byId('drag').hidden=!flow;
@@ -122,10 +142,7 @@ function endDrag(e){
  if(d.node){
   if(!valid||!saveLayout()){d.node.x=d.ox;d.node.y=d.oy;if(scene)redraw()}
  }else if(valid){
-  let i=1;while(source.value.includes('Node'+i))i++;
-  const id='Node'+i,p=point(e);
-  scene.nodes.set(id,{x:p.x,y:p.y});
-  if(!saveLayout('\n  '+id+shapes.get(d.handle.dataset.shape)))scene.nodes.delete(id);
+  place(e,d.handle.dataset.shape);
  }
 }
 document.addEventListener('pointerdown',begin);

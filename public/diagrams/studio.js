@@ -96,14 +96,16 @@ function append(branch){
 }
 const groups={
  Flowchart:['Step','Decision','Start / end','Input / output','Connector','Direction'],
- Architecture:['Service','Database','Queue','Boundary','Dashed link'],
- Sequence:['Participant','Message','Reply','Alternative','Loop','Note'],
+ Architecture:['Service','Database','Queue','API gateway','Cache','Worker','Client','Event bus','Load balancer','Cloud','Boundary','Dashed link'],
+ Sequence:['Actor','Activate','Parallel','Participant','Message','Reply','Alternative','Loop','Note'],
  'Data model':['Entity','One to many','One to one'],
  Classes:['Class','Inheritance','Composition'],
  States:['State','Transition','Choice'],
  Planning:['Milestone','Task']
 };
 const snippets={
+ 'Actor':'actor User@','Activate':'activate API\n  API-->>Client: Result\n  deactivate API','Parallel':'par Read\n    Client->>API: Query\n  and Log\n    Client->>Audit: Record\n  end',
+ 'API gateway':'Gateway@[API gateway]','Cache':'Cache@[(Cache)]','Worker':'Worker@[[Worker]]','Client':'Client@[Client]','Event bus':'Bus@[[Event bus]]','Load balancer':'LB@{Load balancer}','Cloud':'Cloud@((Cloud))',
  'Start / end':'Node@([Finish])','Input / output':'Node@[/Input/]','Service':'Service@[Service]','Database':'DB@[(Database)]','Queue':'Queue@[[Queue]]',
  'Boundary':'subgraph Group@[Boundary]\n    Service@A --> Service@B\n  end',
  'Participant':'participant Actor@ as Service','Message':'Client->>API: Request','Reply':'API-->>Client: Response',
@@ -123,6 +125,7 @@ function families(){
 function toolbar(){
  dragUI();
  const active=families();
+ 
  family=active.join('/');
  const key=JSON.stringify([family,allowed,editable]);
  if(key===renderKey)return;
@@ -131,12 +134,12 @@ function toolbar(){
  bar.replaceChildren();bar.hidden=!editable;
  byId('custom').hidden=!editable;
  byId('tip').hidden=!editable||!active.includes('Flowchart');
- for(const name of active.flatMap(g=>groups[g])){
+ for(const name of new Set([...(active[0]==='Architecture'?['Service','Database','Connector']:[]),...active.flatMap(g=>groups[g])])){
   if(allowed&&!allowed.split(',').includes(name))continue;
   const b=document.createElement('button');b.textContent=name==='Direction'?'↻ Direction':'+ '+name;
   if(name==='Step')b.id='add';if(name==='Decision')b.id='branch';
   if(shapes.has(name))b.dataset.shape=name;
-  b.onclick=()=>insertTool(name);bar.append(b);
+  b.onclick=()=>{if(b.dataset.shape&&byId('workspace').dataset.mode==='drag'&&scene?.nodes.size)arm(b);else insertTool(name)};bar.append(b);
  }
  bar.hidden=!editable||!bar.children.length;
 }
@@ -215,11 +218,11 @@ window.setDiagram=data=>{
  baseKind=data.type;allowed=typeof data.tools==='string'?data.tools:'';
  if(!editable||initial)document.querySelectorAll('dialog').forEach(d=>d.close());
  example.hidden=!editable;
- if(initial){graph.replaceChildren();show(editable?'both':'preview');zoom=1;}
+ if(initial){graph.replaceChildren();source.value=data.source||'';show(!editable?'preview':families().includes('Flowchart')?'drag':'both');zoom=1;}
  if(!editable)byId('no').click();
  if(source.value!==data.source||initial){source.value=data.source||'';schedule()}
  toolbar();
  if(notes.value!==data.notes)notes.value=data.notes||'';
 };
 window.addEventListener('message',e=>{if(e.source===parent&&parent!==window)window.setDiagram(e.data)});
-send({kind:'ready'});
+window.addEventListener('DOMContentLoaded',()=>send({kind:'ready'}));

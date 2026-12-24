@@ -44,7 +44,7 @@ const diagrams={
 type Diagram=keyof typeof diagrams;
 type Tool = Diagram | "bucket" | "arrow" | "doubleArrow" | "curve" | "eraser" | "select" | "text" | "heading" | "bullet" | "brush" | "pencil" | "image" | "table" | "sticky" | "rect" | "circle" | "oval" | "line" | "triangle";
 
-import {total, type Cell as TableCell, type Seed} from "../lib/templates";
+import {build, total, type Cell as TableCell, type Seed} from "../lib/templates";
 
 const shapePaths:Partial<Record<Tool,string>>={
   ...diagrams,
@@ -1654,6 +1654,11 @@ export default function Canvas({ seed, savedKind, userId, currentNoteId, title, 
             </div>
           )}
         </div>
+        {canEdit && !objects.length && (title==="Mermaid"||title==="Flowchart") &&
+          <button className="absolute top-16 left-4 z-20 bg-indigo-600 text-white rounded-xl px-4 py-3"
+            onClick={()=>setObjects(prev=>prev.length?prev:build(title==="Mermaid"?"Mermaid":"Flowchart",[],false))}>
+            Open {title} tools
+          </button>}
         {studio?<DiagramEditor key={studio.id} note={studio} editable={canEdit} change={(field,value)=>{
           if(!canEdit)return;
           setObjects(prev=>prev.map(item=>item.id===studio.id&&(item.type==="mermaid"||item.type==="flowchart")?{...item,[field]:value}:item));
