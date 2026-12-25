@@ -1,5 +1,5 @@
 import {useBack} from "../lib/useBack";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Folder, Ellipsis, Search, Tag, Clock, ArrowUpDown, ChevronRight, FolderPlus, Plus } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
@@ -14,7 +14,7 @@ const inside = (item: string, path: string) => item === path || item.startsWith(
 export default function Notebook({notes, open, create, tag, loading,kind=null,clear,choose,remove,library}: {
   remove?:(n:Note)=>void;library?:{path:string;query:string;az:boolean;scroll:number};
   choose?:(kind:Category)=>void;kind?:Category|null;clear?:()=>void;
-  notes: Note[]; open: (n: Note) => void; create: (folder: string) => void;
+  notes: Note[]; open: (n: Note) => void; create: (folder: string, active: Category|null) => void;
   tag: (id: string, name: string) => void; loading: boolean;
 }) {
   const [menu,options]=useState<string|null>(null);
@@ -79,13 +79,14 @@ export default function Notebook({notes, open, create, tag, loading,kind=null,cl
   if (az) shown.sort((a,b) => (a.title||"").localeCompare(b.title||""));
   const children = kind?[]:paths.filter(p => q ? p.toLowerCase().includes(q) : parent(p) === path);
   const action = "rounded-xl ring-1 ring-slate-200 dark:ring-zinc-700 shadow-sm px-3 py-2.5 text-sm font-medium inline-flex gap-2 items-center disabled:opacity-50";
+  const restored = useRef(false);
   const here = Object.keys(tree.folders).find(k => tree.folders[k] === path);
-  return <section onScroll={e=>{if(library)library.scroll=e.currentTarget.scrollTop}} ref={el=>{if(el&&library&&!busy&&!loading&&library.scroll)el.scrollTop=library.scroll}} className="h-full overflow-auto p-4 sm:p-6 space-y-5 bg-gradient-to-br from-indigo-50/70 via-slate-50 to-sky-50/60 dark:from-zinc-950 dark:via-zinc-950 dark:to-indigo-950/40">
+  return <section onScroll={e=>{if(library)library.scroll=e.currentTarget.scrollTop}} ref={el=>{if(el&&library&&!busy&&!loading&&!restored.current){restored.current=true;el.scrollTop=library.scroll}}} className="h-full overflow-auto p-4 sm:p-6 space-y-5 bg-gradient-to-br from-indigo-50/70 via-slate-50 to-sky-50/60 dark:from-zinc-950 dark:via-zinc-950 dark:to-indigo-950/40">
     <div className="flex gap-2 flex-wrap">
       <label className="flex items-center gap-2 px-3 bg-white dark:bg-zinc-900 rounded-xl ring-1 ring-slate-200 dark:ring-zinc-700 focus-within:ring-indigo-400 basis-full sm:basis-auto flex-1"><Search size={17} className="text-slate-400"/><input type="search" className="min-w-0 flex-1 py-3 text-sm bg-transparent outline-none" placeholder="Search notes, tags and folders" value={query} onChange={e=>search(e.target.value)}/></label>
       <button className={action} onClick={()=>sort(!az)}><ArrowUpDown size={15}/>{az ? "A–Z" : "Recent"}</button>
       {!kind&&<button className={action} disabled={busy} onClick={()=>folder()}><FolderPlus size={18}/> Folder</button>}
-      <button className={action+" ml-auto bg-indigo-600 hover:bg-indigo-700 text-white"} onClick={()=>create(here || "")}><Plus size={18}/> New note</button>
+      <button className={action+" ml-auto bg-indigo-600 hover:bg-indigo-700 text-white"} onClick={()=>create(here || "",active)}><Plus size={18}/> New note</button>
     </div>
     <nav className="flex gap-2 flex-wrap items-center text-sm">
       <button onClick={()=>{clear?.();setLocal(null);go("");search("");}}>My Notes</button>

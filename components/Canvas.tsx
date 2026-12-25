@@ -1701,9 +1701,9 @@ export default function Canvas({ openChat, seed, savedKind, userId, currentNoteI
           onTouchMove={handlePointerMove}
           onTouchEnd={handlePointerUp}
           onContextMenu={(e) => { e.evt.preventDefault(); }}
-          style={{ background: "#ffffff", borderRadius: "0.5rem", boxShadow: "0 1px 3px rgb(0 0 0 / 0.08)", touchAction: "none" }}
+          style={{ background: "#ffffff", borderRadius: "0.5rem", boxShadow: "0 1px 3px rgb(0 0 0 / 0.08)", touchAction: !canEdit || tool==="select" ? "pan-x pan-y pinch-zoom" : "none" }}
         >
-          <Layer>
+          <Layer listening={canEdit}>
             {visible.map(o=>o.type==="rect"&&o.id==="canvas-background"?<Rect key={o.id} listening={false} width={paperWidth} height={paperHeight} fill={o.fill}/>:null)}
             {visible.map(o=>o.type==="rect"&&o.spans?<Shape key={o.id} listening={false} fill={o.fill} perfectDrawEnabled={false} sceneFunc={(ctx,shape)=>{
               const runs=o.spans!;
@@ -1778,6 +1778,9 @@ export default function Canvas({ openChat, seed, savedKind, userId, currentNoteI
                         return (
                           <Group key={`${ri}-${ci}`}>
                             <Rect
+                              // Let touch scroll through cells. The caption remains a drag handle.
+                              preventDefault={tool!=="select"}
+                              onTouchStart={e=>{if(tool==="select")e.cancelBubble=true}}
                               x={colXs[ci]}
                               y={rowYs[ri]}
                               width={obj.colWidths[ci]}
@@ -1786,7 +1789,6 @@ export default function Canvas({ openChat, seed, savedKind, userId, currentNoteI
                               strokeWidth={isHeader ? 1.5 : 1}
                               fill={rowHighlighted || colHighlighted ? "#dbeafe" : isHeader ? "#f3f4f6" : "white"}
                               onClick={() => activateCell(obj, ri, ci, obj.x + colXs[ci], obj.y + rowYs[ri])}
-                              onTap={() => activateCell(obj, ri, ci, obj.x + colXs[ci], obj.y + rowYs[ri])}
                             />
                             <Text
                               x={colXs[ci] + 6}

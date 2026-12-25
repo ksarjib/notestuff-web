@@ -12,7 +12,7 @@ import {matches,initialFilter,localDay} from "@/lib/postSearch";
 const Postcard=dynamic(()=>import("@/components/Postcard"));
 const Studio=dynamic(()=>import("@/components/Postcard").then(m=>m.Studio));
 
-import type { Seed } from "@/lib/templates";
+import { basic, build, type Seed } from "@/lib/templates";
 const TemplatePicker=dynamic(()=>import("@/components/TemplatePicker"));
 const NoteTree=dynamic(()=>import("@/components/NoteTree"));
 import type {Category,Summary} from "@/lib/noteKinds";
@@ -406,8 +406,7 @@ export default function Workspace({product}:{product:Product}) {
     if (error) alert("Rename failed. " + error.message);
   };
 
-  const handleNewNote = async (title:string, items:Seed) => {
-    const folder=creatingFolder || "";
+  const handleNewNote = async (title:string, items:Seed, folder=creatingFolder || "") => {
     try {
       if (localStorage.getItem("notestuff:draft:new:"+userId)) {
         if (!confirm("An unsaved draft is on this device. Replace it with a new note? Cancel to keep the draft.")) return;
@@ -741,7 +740,11 @@ export default function Workspace({product}:{product:Product}) {
           {creatingFolder!==null && <TemplatePicker close={()=>pickTemplate(null)} create={handleNewNote}/>}
           {space === "notes" && view === "notes" && (
             <Notebook remove={deleteNote} library={libraryState} key={categoryFilter||"home"} kind={categoryFilter} choose={chooseCategory} clear={()=>chooseCategory(null)} notes={notes} loading={notesLoading} tag={addTagToNote}
-              create={async folder=>pickTemplate(folder)}
+              create={(folder,active)=>{
+                if(!active){pickTemplate(folder);return}
+                const kind=active==="Freeform"?"Blank":active;
+                void handleNewNote(kind==="Blank"?"Untitled Note":kind,build(kind,[basic(0)],false),folder);
+              }}
               open={openLibraryNote}/>
           )}
 
